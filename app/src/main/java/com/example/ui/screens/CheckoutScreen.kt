@@ -211,7 +211,10 @@ fun CheckoutScreen(
         }
     }
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 title = {
@@ -235,10 +238,13 @@ fun CheckoutScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
                 .imePadding()
                 .navigationBarsPadding()
+                .background(bg)
                 .verticalScroll(rememberScrollState())
+                .background(bg)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

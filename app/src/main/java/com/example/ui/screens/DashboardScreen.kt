@@ -138,7 +138,10 @@ fun DashboardScreen(
     // 6. Nilai Aset Stok = Total Modal * Stok yang masih ada di gudang/toko
     val nilaiAsetStok = products.filter { !it.isUnlimitedStock }.sumOf { it.costPrice * it.stock }
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             AppTopBar(
                 title = LakuStrings.get("nav_dashboard", lang),
@@ -161,7 +164,9 @@ fun DashboardScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
+                .background(bg)
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 80.dp)

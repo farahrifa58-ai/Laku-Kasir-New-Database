@@ -106,7 +106,12 @@ fun HistoryScreen(
         matchesQuery && matchesFilter
     }
 
+    val isKasirMode = storeProfile.userMode == "kasir"
+    val bg = MaterialTheme.colorScheme.background
+
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             AppTopBar(
                 title = LakuStrings.get("nav_history", lang),
@@ -115,21 +120,22 @@ fun HistoryScreen(
             )
         },
         bottomBar = {
-            val isOwnerMode = storeProfile.userMode != "kasir"
             AppBottomBar(
                 currentScreen = Screen.HISTORY,
                 cartItemCount = cart.size,
                 lang = lang,
                 onNavigate = onNavigate,
-                showExpenses = isOwnerMode || storeProfile.kasirShowExpenses,
-                showDashboard = isOwnerMode || storeProfile.kasirShowDashboard
+                showExpenses = !isKasirMode || storeProfile.kasirShowExpenses,
+                showDashboard = !isKasirMode || storeProfile.kasirShowDashboard
             )
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
+                .background(bg)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             // Search Bar
@@ -242,6 +248,9 @@ fun HistoryScreen(
                 }
             } else {
                 LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bg),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
@@ -332,14 +341,16 @@ fun HistoryScreen(
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        // If Kasbon, provide direct "Tandai Lunas" button
-                                        if (!tx.isPaid) {
+                                        // If Kasbon, provide direct "Tandai Lunas" button for Owner only
+                                        if (!isKasirMode && !tx.isPaid) {
                                             Button(
                                                 onClick = { viewModel.markTransactionAsPaid(tx) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                 shape = RoundedCornerShape(8.dp),
-                                                modifier = Modifier.height(32.dp)
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .testTag("history_mark_paid_${tx.id}")
                                             ) {
                                                 Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
@@ -367,17 +378,23 @@ fun HistoryScreen(
                                         // View Receipt Icon
                                         IconButton(
                                             onClick = { onSelectTransaction(tx) },
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("history_view_receipt_${tx.id}")
                                         ) {
                                             Icon(imageVector = Icons.Default.ReceiptLong, contentDescription = LakuStrings.get("view_receipt", lang), tint = EmeraldGreenPrimary)
                                         }
 
-                                        // Delete transaction
-                                        IconButton(
-                                            onClick = { transactionToDelete = tx },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = LakuStrings.get("delete", lang), tint = DangerRed)
+                                        // Delete transaction (Owner Mode only)
+                                        if (!isKasirMode) {
+                                            IconButton(
+                                                onClick = { transactionToDelete = tx },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("history_delete_tx_${tx.id}")
+                                            ) {
+                                                Icon(imageVector = Icons.Default.DeleteOutline, contentDescription = LakuStrings.get("delete", lang), tint = DangerRed)
+                                            }
                                         }
                                     }
                                 }
@@ -416,8 +433,8 @@ fun HistoryScreen(
         }
     }
 
-    // Delete Dialog
-    if (transactionToDelete != null) {
+    // Delete Dialog (Owner Mode only)
+    if (!isKasirMode && transactionToDelete != null) {
         val tx = transactionToDelete!!
         AlertDialog(
             onDismissRequest = { transactionToDelete = null },

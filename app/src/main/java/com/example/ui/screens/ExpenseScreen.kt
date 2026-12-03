@@ -147,7 +147,10 @@ fun ExpenseScreen(
 
     val totalExpenseAmount = filteredExpenses.sumOf { it.amount }
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             AppTopBar(
                 title = LakuStrings.get("expenses_title", lang),
@@ -184,7 +187,9 @@ fun ExpenseScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .background(bg)
+                .padding(innerPadding)
+                .background(bg),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

@@ -188,7 +188,10 @@ fun AddEditProductScreen(
         }
     }
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 title = {
@@ -237,9 +240,12 @@ fun AddEditProductScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
                 .imePadding()
+                .background(bg)
                 .verticalScroll(rememberScrollState())
+                .background(bg)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

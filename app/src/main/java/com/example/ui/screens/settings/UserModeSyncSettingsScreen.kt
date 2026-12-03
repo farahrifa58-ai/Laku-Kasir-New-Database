@@ -99,10 +99,13 @@ fun UserModeSyncSettingsScreen(
     var switchToKasirAfterPinSetup by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -247,9 +250,9 @@ fun UserModeSyncSettingsScreen(
                     )
                 }
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
                         onClick = {
@@ -257,27 +260,60 @@ fun UserModeSyncSettingsScreen(
                                 Toast.makeText(context, LakuStrings.get("sync_now_success", lang), Toast.LENGTH_SHORT).show()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldGreenPrimary,
+                            contentColor = Color.White
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
+                            .height(46.dp)
                             .testTag("sync_now_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(LakuStrings.get("sync_now_btn", lang), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = LakuStrings.get("sync_now_btn", lang),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     OutlinedButton(
                         onClick = { showSignOutDialog = true },
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("sign_out_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("sign_out_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(LakuStrings.get("sign_out_btn", lang), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = DangerRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = LakuStrings.get("sign_out_btn", lang),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DangerRed,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

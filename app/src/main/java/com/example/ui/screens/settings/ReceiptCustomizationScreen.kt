@@ -50,10 +50,13 @@ fun ReceiptCustomizationScreen(
 
     val cleanPrefix = receiptPrefix.trim().ifBlank { "LK" }.uppercase()
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

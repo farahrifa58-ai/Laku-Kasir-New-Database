@@ -124,7 +124,10 @@ fun ProductListScreen(
         matchesQuery && matchesCat && matchesLowStock
     }
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             AppTopBar(
                 title = LakuStrings.get("nav_products", lang),
@@ -166,7 +169,9 @@ fun ProductListScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
+                .background(bg)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             // Currency & Total Products Bar
@@ -413,6 +418,9 @@ fun ProductListScreen(
                 }
             } else {
                 LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bg),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 80.dp)
                 ) {

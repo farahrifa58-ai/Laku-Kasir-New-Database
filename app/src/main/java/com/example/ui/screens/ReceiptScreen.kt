@@ -101,7 +101,12 @@ fun ReceiptScreen(
         BluetoothPrinterHelper.buildEscPosReceiptText(transaction, storeProfile)
     }
 
+    val bg = MaterialTheme.colorScheme.background
+    val isKasirMode = storeProfile.userMode == "kasir"
+
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
                 title = { Text(LakuStrings.get("receipt", lang), fontWeight = FontWeight.Bold) },
@@ -126,11 +131,15 @@ fun ReceiptScreen(
             )
         }
     ) { innerPadding ->
+        // Both Kasir & Owner may view receipt, view payment proof, print, and share; no edit/delete controls are shown here.
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
+                .background(bg)
                 .verticalScroll(rememberScrollState())
+                .background(bg)
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)

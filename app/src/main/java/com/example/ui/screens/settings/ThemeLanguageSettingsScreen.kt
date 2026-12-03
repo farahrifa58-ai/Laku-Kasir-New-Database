@@ -2,6 +2,7 @@ package com.example.ui.screens.settings
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,10 +39,13 @@ fun ThemeLanguageSettingsScreen(
     val activeLangObj = remember(lang) { LanguageCatalog.getLanguage(lang) }
     var showLanguageDialog by remember { mutableStateOf(false) }
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

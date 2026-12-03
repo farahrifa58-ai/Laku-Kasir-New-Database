@@ -58,9 +58,17 @@ fun SettingsScreen(
         currentSection = SettingsSection.HUB
     }
 
+    val bg = MaterialTheme.colorScheme.background
+    val isDark = bg == com.example.ui.theme.DarkBackground
+    val headerBg = if (isDark) Color(0xFF0D2818) else Color(0xFFE8F8EE)
+    val titleColor = if (isDark) Color(0xFFDCFCE7) else Color(0xFF14532D)
+    val subtitleColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF334155)
+    val iconColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(bg)
             .systemBarsPadding()
     ) {
         when (currentSection) {
@@ -91,36 +99,50 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(bg)
                         .verticalScroll(rememberScrollState())
+                        .background(bg)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Header with Back button
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = headerBg,
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, iconColor.copy(alpha = 0.22f)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("settings_hub_back_button")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = LakuStrings.get("back", lang)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = LakuStrings.get("settings", lang),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = LakuStrings.get("settings_subtitle", lang),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("settings_hub_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = LakuStrings.get("back", lang),
+                                    tint = iconColor
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = LakuStrings.get("settings", lang),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = titleColor
+                                )
+                                Text(
+                                    text = LakuStrings.get("settings_subtitle", lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = subtitleColor
+                                )
+                            }
                         }
                     }
 

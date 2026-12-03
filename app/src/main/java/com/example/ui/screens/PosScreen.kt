@@ -142,7 +142,10 @@ fun PosScreen(
 
     val categoriesList = listOf("Semua") + Categories.ALL_CATEGORIES
 
+    val bg = MaterialTheme.colorScheme.background
     Scaffold(
+        containerColor = bg,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             AppTopBar(
                 title = LakuStrings.get("app_title", lang),
@@ -166,11 +169,14 @@ fun PosScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(bg)
                 .padding(innerPadding)
+                .background(bg)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(bg)
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
 
@@ -346,7 +352,9 @@ fun PosScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = if (cart.isNotEmpty()) 84.dp else 16.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(bg)
                     ) {
                         gridItems(products, key = { it.id }) { product ->
                             PosProductCard(
@@ -479,6 +487,7 @@ fun PosScreen(
     if (showCartSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCartSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             CartSheetContent(
@@ -977,7 +986,8 @@ fun CartSheetContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false),
+                .weight(1f, fill = false)
+                .background(MaterialTheme.colorScheme.surface),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {

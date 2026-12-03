@@ -47,31 +47,49 @@ fun SettingsSubHeader(
     lang: String,
     onBack: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+    val isDark = MaterialTheme.colorScheme.background == com.example.ui.theme.DarkBackground
+    val headerBg = if (isDark) Color(0xFF0D2818) else Color(0xFFE8F8EE)
+    val titleColor = if (isDark) Color(0xFFDCFCE7) else Color(0xFF14532D)
+    val subtitleColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF334155)
+    val iconColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = headerBg,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, iconColor.copy(alpha = 0.22f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.testTag("settings_sub_back_button")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = LakuStrings.get("back", lang)
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("settings_sub_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = LakuStrings.get("back", lang),
+                    tint = iconColor
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor
+                )
+            }
         }
     }
 }
@@ -104,10 +122,13 @@ fun TutorialSettingsScreen(
 
     var expandedStep by remember { mutableStateOf<Int?>(1) }
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -246,10 +267,13 @@ fun BackupRestoreSettingsScreen(
         }
     }
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -502,10 +526,13 @@ fun AboutAppSettingsScreen(
 ) {
     val lang = storeProfile.language
 
+    val scrollBg = MaterialTheme.colorScheme.background
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(scrollBg)
             .verticalScroll(rememberScrollState())
+            .background(scrollBg)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
