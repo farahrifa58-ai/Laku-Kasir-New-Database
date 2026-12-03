@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="shared_receipts" path="receipts/" />
+    <files-path name="app_images" path="app_images/" />
+    <external-files-path name="external_receipts" path="receipts/" />
+    <external-cache-path name="external_cache_receipts" path="receipts/" />
+    <external-path name="external_storage" path="." />
+</paths>

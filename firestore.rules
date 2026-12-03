@@ -1,0 +1,262 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access unless explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStoreSettings(data, userId) {
+      return data.userId == userId &&
+        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100 &&
+        data.ownerName is string && data.ownerName.size() <= 100 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.operatingHours is string && data.operatingHours.size() <= 100 &&
+        data.receiptNotes is string && data.receiptNotes.size() <= 500 &&
+        data.storeIconKey is string && data.storeIconKey.size() >= 1 && data.storeIconKey.size() <= 60 &&
+        data.storeIconBgColor is int &&
+        data.showStoreNameOnReceipt is bool &&
+        data.showStoreLogoOnReceipt is bool &&
+        data.showCashierNameOnReceipt is bool &&
+        data.showStoreAddressOnReceipt is bool &&
+        data.showStorePhoneOnReceipt is bool &&
+        data.showCustomerNameOnReceipt is bool &&
+        data.showOperatingHoursOnReceipt is bool &&
+        data.receiptPrefix is string && data.receiptPrefix.size() >= 1 && data.receiptPrefix.size() <= 15 &&
+        data.ppnMode in ['manual', 'auto'] &&
+        data.defaultPpnRate is number && data.defaultPpnRate >= 0 && data.defaultPpnRate <= 100 &&
+        data.discountMode in ['manual', 'percent'] &&
+        data.defaultDiscountValue is number && data.defaultDiscountValue >= 0 &&
+        data.paperSize in ['58mm', '80mm'] &&
+        data.themeMode in ['light', 'dark', 'system'] &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 10 &&
+        data.currencyCode is string && data.currencyCode.size() >= 1 && data.currencyCode.size() <= 10 &&
+        data.ownerPinHash is string && data.ownerPinHash.size() <= 128 &&
+        data.kasirShowDashboard is bool &&
+        data.kasirShowExpenses is bool &&
+        data.catalogSeeded is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProduct(data, userId, productId) {
+      return data.userId == userId &&
+        data.syncId == productId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.barcode is string && data.barcode.size() <= 100 &&
+        data.costPrice is number && data.costPrice >= 0 &&
+        data.sellingPrice is number && data.sellingPrice >= 0 &&
+        data.stock is number && data.stock >= 0 &&
+        data.unlimitedStock is bool &&
+        data.minStockAlert is number && data.minStockAlert >= 0 &&
+        data.supplierName is string && data.supplierName.size() <= 120 &&
+        data.supplierPhone is string && data.supplierPhone.size() <= 40 &&
+        (!('imageKey' in data) || (data.imageKey is string && data.imageKey.size() <= 150)) &&
+        data.clientCreatedAt is int && data.clientCreatedAt >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, userId, transactionId) {
+      return data.userId == userId &&
+        data.syncId == transactionId &&
+        data.transactionCode is string && data.transactionCode.size() >= 1 && data.transactionCode.size() <= 64 &&
+        data.txTimestamp is int && data.txTimestamp >= 0 &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.discount is number && data.discount >= 0 &&
+        data.discountNote is string && data.discountNote.size() <= 150 &&
+        data.ppnRate is number && data.ppnRate >= 0 && data.ppnRate <= 100 &&
+        data.ppnAmount is number && data.ppnAmount >= 0 &&
+        data.total is number && data.total >= 0 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        data.cashReceived is number && data.cashReceived >= 0 &&
+        data.changeAmount is number && data.changeAmount >= 0 &&
+        data.customerName is string && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() <= 40 &&
+        data.paid is bool &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 200 &&
+        data.items[0] is map &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data, userId, expenseId) {
+      return data.userId == userId &&
+        data.syncId == expenseId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.amount is number && data.amount >= 0 &&
+        data.expenseTimestamp is int && data.expenseTimestamp >= 0 &&
+        data.note is string && data.note.size() <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && settingId == 'store';
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        settingId == 'store' &&
+        incoming().keys().hasAll([
+          'userId', 'storeName', 'ownerName', 'address', 'phone', 'operatingHours',
+          'receiptNotes', 'storeIconKey', 'storeIconBgColor',
+          'showStoreNameOnReceipt', 'showStoreLogoOnReceipt', 'showCashierNameOnReceipt',
+          'showStoreAddressOnReceipt', 'showStorePhoneOnReceipt', 'showCustomerNameOnReceipt',
+          'showOperatingHoursOnReceipt', 'receiptPrefix', 'ppnMode', 'defaultPpnRate',
+          'discountMode', 'defaultDiscountValue', 'paperSize', 'themeMode', 'language',
+          'currencyCode', 'ownerPinHash', 'kasirShowDashboard', 'kasirShowExpenses',
+          'catalogSeeded', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'storeName', 'ownerName', 'address', 'phone', 'operatingHours',
+          'receiptNotes', 'storeIconKey', 'storeIconBgColor',
+          'showStoreNameOnReceipt', 'showStoreLogoOnReceipt', 'showCashierNameOnReceipt',
+          'showStoreAddressOnReceipt', 'showStorePhoneOnReceipt', 'showCustomerNameOnReceipt',
+          'showOperatingHoursOnReceipt', 'receiptPrefix', 'ppnMode', 'defaultPpnRate',
+          'discountMode', 'defaultDiscountValue', 'paperSize', 'themeMode', 'language',
+          'currencyCode', 'ownerPinHash', 'kasirShowDashboard', 'kasirShowExpenses',
+          'catalogSeeded', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidStoreSettings(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        settingId == 'store' &&
+        isValidStoreSettings(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeName', 'ownerName', 'address', 'phone', 'operatingHours',
+          'receiptNotes', 'storeIconKey', 'storeIconBgColor',
+          'showStoreNameOnReceipt', 'showStoreLogoOnReceipt', 'showCashierNameOnReceipt',
+          'showStoreAddressOnReceipt', 'showStorePhoneOnReceipt', 'showCustomerNameOnReceipt',
+          'showOperatingHoursOnReceipt', 'receiptPrefix', 'ppnMode', 'defaultPpnRate',
+          'discountMode', 'defaultDiscountValue', 'paperSize', 'themeMode', 'language',
+          'currencyCode', 'ownerPinHash', 'kasirShowDashboard', 'kasirShowExpenses',
+          'catalogSeeded', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /users/{userId}/products/{productId} {
+      allow get: if isOwner(userId) && isValidId(productId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(productId) &&
+        incoming().keys().hasAll([
+          'userId', 'syncId', 'name', 'category', 'unit', 'barcode',
+          'costPrice', 'sellingPrice', 'stock', 'unlimitedStock', 'minStockAlert',
+          'supplierName', 'supplierPhone', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'syncId', 'name', 'category', 'unit', 'barcode',
+          'costPrice', 'sellingPrice', 'stock', 'unlimitedStock', 'minStockAlert',
+          'supplierName', 'supplierPhone', 'imageKey', 'clientCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidProduct(incoming(), userId, productId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(productId) &&
+        isValidProduct(incoming(), userId, productId) &&
+        incoming().userId == existing().userId &&
+        incoming().syncId == existing().syncId &&
+        incoming().clientCreatedAt == existing().clientCreatedAt &&
+        incoming().createdAt == existing().createdAt && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'unit', 'barcode', 'costPrice', 'sellingPrice',
+            'stock', 'unlimitedStock', 'minStockAlert', 'supplierName', 'supplierPhone',
+            'imageKey', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(productId);
+    }
+
+    match /users/{userId}/transactions/{transactionId} {
+      allow get: if isOwner(userId) && isValidId(transactionId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(transactionId) &&
+        incoming().keys().hasAll([
+          'userId', 'syncId', 'transactionCode', 'txTimestamp', 'subtotal',
+          'discount', 'discountNote', 'ppnRate', 'ppnAmount', 'total',
+          'paymentMethod', 'cashReceived', 'changeAmount', 'customerName',
+          'customerPhone', 'paid', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'syncId', 'transactionCode', 'txTimestamp', 'subtotal',
+          'discount', 'discountNote', 'ppnRate', 'ppnAmount', 'total',
+          'paymentMethod', 'cashReceived', 'changeAmount', 'customerName',
+          'customerPhone', 'paid', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidTransaction(incoming(), userId, transactionId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming(), userId, transactionId) &&
+        incoming().userId == existing().userId &&
+        incoming().syncId == existing().syncId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['paid', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(transactionId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(expenseId) &&
+        incoming().keys().hasAll([
+          'userId', 'syncId', 'title', 'category', 'amount',
+          'expenseTimestamp', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'syncId', 'title', 'category', 'amount',
+          'expenseTimestamp', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidExpense(incoming(), userId, expenseId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(expenseId) &&
+        isValidExpense(incoming(), userId, expenseId) &&
+        incoming().userId == existing().userId &&
+        incoming().syncId == existing().syncId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'amount', 'expenseTimestamp', 'note', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+  }
+}
