@@ -506,6 +506,45 @@ fun UserModeSyncSettingsScreen(
 
                 HorizontalDivider()
 
+                // Toggle Products visibility in Cashier mode (default OFF)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = LakuStrings.get("kasir_show_products_label", lang),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = LakuStrings.get("kasir_show_products_desc", lang),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = storeProfile.kasirShowProducts,
+                        enabled = isOwnerMode,
+                        onCheckedChange = { checked ->
+                            viewModel.updateKasirPermissions(
+                                showProducts = checked,
+                                showDashboard = storeProfile.kasirShowDashboard,
+                                showExpenses = storeProfile.kasirShowExpenses
+                            )
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGreenPrimary),
+                        modifier = Modifier.testTag("toggle_kasir_products")
+                    )
+                }
+
+                HorizontalDivider()
+
                 // Toggle Dashboard visibility in Cashier mode
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -533,6 +572,7 @@ fun UserModeSyncSettingsScreen(
                         enabled = isOwnerMode,
                         onCheckedChange = { checked ->
                             viewModel.updateKasirPermissions(
+                                showProducts = storeProfile.kasirShowProducts,
                                 showDashboard = checked,
                                 showExpenses = storeProfile.kasirShowExpenses
                             )
@@ -571,6 +611,7 @@ fun UserModeSyncSettingsScreen(
                         enabled = isOwnerMode,
                         onCheckedChange = { checked ->
                             viewModel.updateKasirPermissions(
+                                showProducts = storeProfile.kasirShowProducts,
                                 showDashboard = storeProfile.kasirShowDashboard,
                                 showExpenses = checked
                             )

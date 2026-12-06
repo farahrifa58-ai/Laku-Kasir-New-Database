@@ -170,6 +170,7 @@ fun AppBottomBar(
     cartItemCount: Int,
     lang: String,
     onNavigate: (Screen) -> Unit,
+    showProducts: Boolean = true,
     showExpenses: Boolean = true,
     showDashboard: Boolean = true
 ) {
@@ -208,23 +209,25 @@ fun AppBottomBar(
             )
         )
 
-        // Produk
-        NavigationBarItem(
-            selected = currentScreen == Screen.PRODUCTS,
-            onClick = { onNavigate(Screen.PRODUCTS) },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Inventory,
-                    contentDescription = LakuStrings.get("nav_products", lang)
+        // Produk (Hidden in Kasir mode by default unless Owner turned it on)
+        if (showProducts) {
+            NavigationBarItem(
+                selected = currentScreen == Screen.PRODUCTS,
+                onClick = { onNavigate(Screen.PRODUCTS) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Inventory,
+                        contentDescription = LakuStrings.get("nav_products", lang)
+                    )
+                },
+                label = { Text(LakuStrings.get("nav_products", lang), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary
                 )
-            },
-            label = { Text(LakuStrings.get("nav_products", lang), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1) },
-            colors = NavigationBarItemDefaults.colors(
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary
             )
-        )
+        }
 
         // Riwayat
         NavigationBarItem(

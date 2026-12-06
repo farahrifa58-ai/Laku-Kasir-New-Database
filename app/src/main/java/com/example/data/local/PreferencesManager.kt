@@ -2,19 +2,107 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.model.Categories
 import com.example.data.model.StoreProfile
 import com.example.util.FormatUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import java.security.MessageDigest
 
 class PreferencesManager(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("laku_kasir_prefs", Context.MODE_PRIVATE)
 
+    init {
+        applyKasirDefaultsV2MigrationIfNeeded()
+    }
+
     private val _storeProfile = MutableStateFlow(loadStoreProfile())
     val storeProfile: StateFlow<StoreProfile> = _storeProfile.asStateFlow()
+
+    private val _customCategories = MutableStateFlow(loadStringList("custom_product_categories"))
+    val customCategories: StateFlow<List<String>> = _customCategories.asStateFlow()
+
+    private val _customUnits = MutableStateFlow(loadStringList("custom_product_units"))
+    val customUnits: StateFlow<List<String>> = _customUnits.asStateFlow()
+
+    private fun applyKasirDefaultsV2MigrationIfNeeded() {
+        if (!prefs.getBoolean("kasir_defaults_v2_applied", false)) {
+            prefs.edit()
+                .putBoolean("kasir_show_products", false)
+                .putBoolean("kasir_show_dashboard", false)
+                .putBoolean("kasir_show_expenses", false)
+                .putBoolean("kasir_defaults_v2_applied", true)
+                .apply()
+        }
+    }
+
+    private fun loadStringList(key: String): List<String> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i).trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveStringList(key: String, list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    fun addCustomCategory(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return Categories.ALL_CATEGORIES.first()
+        val existingBuiltIn = Categories.ALL_CATEGORIES.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingBuiltIn != null) return existingBuiltIn
+        val existingCustom = _customCategories.value.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingCustom != null) return existingCustom
+
+        val updated = _customCategories.value + trimmed
+        saveStringList("custom_product_categories", updated)
+        _customCategories.value = updated
+        return trimmed
+    }
+
+    fun addCustomUnit(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return Categories.ALL_UNITS.first()
+        val existingBuiltIn = Categories.ALL_UNITS.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingBuiltIn != null) return existingBuiltIn
+        val existingCustom = _customUnits.value.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingCustom != null) return existingCustom
+
+        val updated = _customUnits.value + trimmed
+        saveStringList("custom_product_units", updated)
+        _customUnits.value = updated
+        return trimmed
+    }
+
+    fun hasExplicitKasirTabCustomization(): Boolean {
+        return prefs.getBoolean("kasir_tabs_explicitly_customized_v2", false)
+    }
+
+    fun markExplicitKasirTabCustomization() {
+        prefs.edit().putBoolean("kasir_tabs_explicitly_customized_v2", true).apply()
+    }
+
+    fun hasMigratedCloudKasirDefaultsV2(): Boolean {
+        return prefs.getBoolean("cloud_kasir_defaults_v2_migrated", false)
+    }
+
+    fun markCloudKasirDefaultsV2Migrated() {
+        prefs.edit().putBoolean("cloud_kasir_defaults_v2_migrated", true).apply()
+    }
 
     private fun loadStoreProfile(): StoreProfile {
         val currency = prefs.getString("currency_code", "IDR") ?: "IDR"
@@ -56,8 +144,10 @@ class PreferencesManager(context: Context) {
             appVersion = "1.1",
             userMode = prefs.getString("user_mode", "owner") ?: "owner",
             ownerPinHash = prefs.getString("owner_pin_hash", "") ?: "",
-            kasirShowDashboard = prefs.getBoolean("kasir_show_dashboard", true),
-            kasirShowExpenses = prefs.getBoolean("kasir_show_expenses", true)
+            kasirShowProducts = prefs.getBoolean("kasir_show_products", false),
+            kasirShowDashboard = prefs.getBoolean("kasir_show_dashboard", false),
+            kasirShowExpenses = prefs.getBoolean("kasir_show_expenses", false),
+            showSupplierSectionInProductForm = prefs.getBoolean("show_supplier_section_in_product_form", true)
         )
     }
 
@@ -95,8 +185,10 @@ class PreferencesManager(context: Context) {
             .putString("currency_code", profile.currencyCode)
             .putString("user_mode", profile.userMode)
             .putString("owner_pin_hash", profile.ownerPinHash)
+            .putBoolean("kasir_show_products", profile.kasirShowProducts)
             .putBoolean("kasir_show_dashboard", profile.kasirShowDashboard)
             .putBoolean("kasir_show_expenses", profile.kasirShowExpenses)
+            .putBoolean("show_supplier_section_in_product_form", profile.showSupplierSectionInProductForm)
             .apply()
         _storeProfile.value = profile
     }

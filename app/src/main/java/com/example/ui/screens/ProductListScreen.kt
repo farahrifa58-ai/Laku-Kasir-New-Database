@@ -101,6 +101,7 @@ fun ProductListScreen(
     val context = LocalContext.current
     val lang = storeProfile.language
     val products by viewModel.allProducts.collectAsState()
+    val customCategories by viewModel.customCategories.collectAsState()
     val cart by viewModel.cart.collectAsState()
     val isProLicense by viewModel.isProLicense.collectAsState()
 
@@ -112,7 +113,11 @@ fun ProductListScreen(
 
     var productToDelete by remember { mutableStateOf<Product?>(null) }
 
-    val categoriesList = listOf("Semua") + Categories.ALL_CATEGORIES
+    val categoriesList = remember(customCategories, products) {
+        listOf("Semua") + Categories.mergeWithCustomCategories(
+            customCategories + products.map { it.category }
+        )
+    }
 
     val filtered = products.filter { p ->
         val matchesQuery = searchQuery.isBlank() ||
@@ -143,6 +148,7 @@ fun ProductListScreen(
                 cartItemCount = cart.size,
                 lang = lang,
                 onNavigate = onNavigate,
+                showProducts = isOwnerMode || storeProfile.kasirShowProducts,
                 showExpenses = isOwnerMode || storeProfile.kasirShowExpenses,
                 showDashboard = isOwnerMode || storeProfile.kasirShowDashboard
             )

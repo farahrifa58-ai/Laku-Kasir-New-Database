@@ -165,6 +165,7 @@ fun ExpenseScreen(
                 cartItemCount = cart.size,
                 lang = lang,
                 onNavigate = onNavigate,
+                showProducts = isOwnerMode || storeProfile.kasirShowProducts,
                 showExpenses = isOwnerMode || storeProfile.kasirShowExpenses,
                 showDashboard = isOwnerMode || storeProfile.kasirShowDashboard
             )

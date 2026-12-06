@@ -23,6 +23,44 @@ object Categories {
         "Lainnya"
     )
 
+    fun mergeWithCustomCategories(
+        customCategories: List<String>,
+        extraSelected: String? = null
+    ): List<String> = mergePreservingOtherLast(ALL_CATEGORIES, customCategories, extraSelected)
+
+    fun mergeWithCustomUnits(
+        customUnits: List<String>,
+        extraSelected: String? = null
+    ): List<String> = mergePreservingOtherLast(ALL_UNITS, customUnits, extraSelected)
+
+    private fun mergePreservingOtherLast(
+        defaults: List<String>,
+        customs: List<String>,
+        extraSelected: String?
+    ): List<String> {
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+
+        fun addIfUnique(raw: String?) {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return
+            val key = trimmed.lowercase()
+            if (seen.add(key)) {
+                result.add(trimmed)
+            }
+        }
+
+        defaults.filterNot { it.equals("Lainnya", ignoreCase = true) }.forEach(::addIfUnique)
+        customs.filterNot { it.equals("Lainnya", ignoreCase = true) }.forEach(::addIfUnique)
+        if (!extraSelected.isNullOrBlank() && !extraSelected.equals("Semua", ignoreCase = true)) {
+            addIfUnique(extraSelected)
+        }
+        if (defaults.any { it.equals("Lainnya", ignoreCase = true) }) {
+            addIfUnique("Lainnya")
+        }
+        return result
+    }
+
     val PAYMENT_METHODS = listOf(
         "Tunai",
         "Transfer",

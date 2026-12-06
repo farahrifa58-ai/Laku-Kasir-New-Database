@@ -125,6 +125,7 @@ fun HistoryScreen(
                 cartItemCount = cart.size,
                 lang = lang,
                 onNavigate = onNavigate,
+                showProducts = !isKasirMode || storeProfile.kasirShowProducts,
                 showExpenses = !isKasirMode || storeProfile.kasirShowExpenses,
                 showDashboard = !isKasirMode || storeProfile.kasirShowDashboard
             )

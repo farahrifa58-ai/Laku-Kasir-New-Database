@@ -79,6 +79,8 @@ class LakuKasirViewModel(
 ) : ViewModel() {
 
     val storeProfile: StateFlow<StoreProfile> = prefsManager.storeProfile
+    val customCategories: StateFlow<List<String>> = prefsManager.customCategories
+    val customUnits: StateFlow<List<String>> = prefsManager.customUnits
 
     val isProLicense: StateFlow<Boolean> = LicenseManager.isProFlow
 
@@ -213,7 +215,31 @@ class LakuKasirViewModel(
                     pushAllUnsyncedToCloud()
                 } else {
                     // Secondary or returning device: adopt cloud store settings (preserving local device userMode & local logo)
-                    applyCloudSettingsToLocal(cloudSettings)
+                    if (!prefsManager.hasMigratedCloudKasirDefaultsV2() &&
+                        storeProfile.value.userMode != "kasir" &&
+                        !prefsManager.hasExplicitKasirTabCustomization() &&
+                        (cloudSettings.kasirShowDashboard || cloudSettings.kasirShowExpenses)
+                    ) {
+                        val migratedCloud = cloudSettings.copy(
+                            kasirShowDashboard = false,
+                            kasirShowExpenses = false
+                        )
+                        applyCloudSettingsToLocal(migratedCloud)
+                        prefsManager.saveStoreProfile(
+                            storeProfile.value.copy(
+                                kasirShowProducts = false,
+                                kasirShowDashboard = false,
+                                kasirShowExpenses = false
+                            )
+                        )
+                        syncRepository.upsertStoreSettings(
+                            profile = storeProfile.value,
+                            catalogSeeded = cloudSettings.catalogSeeded || prefsManager.hasSeededCafeSamples()
+                        )
+                    } else {
+                        applyCloudSettingsToLocal(cloudSettings)
+                    }
+                    prefsManager.markCloudKasirDefaultsV2Migrated()
                     if (cloudSettings.catalogSeeded) {
                         prefsManager.markCafeSamplesSeeded()
                     } else if (!prefsManager.hasSeededCafeSamples() && productDao.getProductCount() == 0) {
@@ -341,6 +367,11 @@ class LakuKasirViewModel(
             kasirShowDashboard = cloud.kasirShowDashboard,
             kasirShowExpenses = cloud.kasirShowExpenses
         )
+        if (prefsManager.hasMigratedCloudKasirDefaultsV2() &&
+            (cloud.kasirShowDashboard || cloud.kasirShowExpenses)
+        ) {
+            prefsManager.markExplicitKasirTabCustomization()
+        }
         if (merged != current) {
             prefsManager.saveStoreProfile(merged)
             isPpnAuto.value = merged.ppnMode == "auto"
@@ -357,6 +388,8 @@ class LakuKasirViewModel(
 
         for (cp in cloudItems) {
             cloudIds.add(cp.syncId)
+            if (cp.category.isNotBlank()) prefsManager.addCustomCategory(cp.category)
+            if (cp.unit.isNotBlank()) prefsManager.addCustomUnit(cp.unit)
             val existing = localBySyncId[cp.syncId]
                 ?: localList.firstOrNull {
                     cp.barcode.isNotBlank() &&
@@ -724,12 +757,43 @@ class LakuKasirViewModel(
         updateStoreProfile(storeProfile.value.copy(ownerPinHash = hash))
     }
 
+    fun addCustomCategory(rawName: String): String {
+        return prefsManager.addCustomCategory(rawName)
+    }
+
+    fun addCustomUnit(rawName: String): String {
+        return prefsManager.addCustomUnit(rawName)
+    }
+
+    fun setShowSupplierSection(visible: Boolean) {
+        prefsManager.saveStoreProfile(
+            storeProfile.value.copy(showSupplierSectionInProductForm = visible)
+        )
+    }
+
     fun switchUserMode(mode: String) {
-        prefsManager.setUserMode(mode)
-        if (mode == "kasir") {
+        val targetMode = if (mode == "kasir") "kasir" else "owner"
+        if (targetMode == "kasir" && !prefsManager.hasExplicitKasirTabCustomization()) {
+            val resetProfile = storeProfile.value.copy(
+                userMode = "kasir",
+                kasirShowProducts = false,
+                kasirShowDashboard = false,
+                kasirShowExpenses = false
+            )
+            prefsManager.saveStoreProfile(resetProfile)
+            viewModelScope.launch {
+                if (syncRepository.upsertStoreSettings(resetProfile, prefsManager.hasSeededCafeSamples()).isSuccess) {
+                    markSyncedNow()
+                }
+            }
+        } else {
+            prefsManager.setUserMode(targetMode)
+        }
+        if (targetMode == "kasir") {
             val profile = storeProfile.value
             val current = _currentScreen.value
-            if ((current == Screen.DASHBOARD && !profile.kasirShowDashboard) ||
+            if (((current == Screen.PRODUCTS || current == Screen.ADD_EDIT_PRODUCT) && !profile.kasirShowProducts) ||
+                (current == Screen.DASHBOARD && !profile.kasirShowDashboard) ||
                 (current == Screen.EXPENSES && !profile.kasirShowExpenses)
             ) {
                 _currentScreen.value = Screen.POS
@@ -737,9 +801,15 @@ class LakuKasirViewModel(
         }
     }
 
-    fun updateKasirPermissions(showDashboard: Boolean, showExpenses: Boolean) {
+    fun updateKasirPermissions(
+        showProducts: Boolean,
+        showDashboard: Boolean,
+        showExpenses: Boolean
+    ) {
+        prefsManager.markExplicitKasirTabCustomization()
         updateStoreProfile(
             storeProfile.value.copy(
+                kasirShowProducts = showProducts,
                 kasirShowDashboard = showDashboard,
                 kasirShowExpenses = showExpenses
             )

@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                     val storeProfile by viewModel.storeProfile.collectAsStateWithLifecycle()
+                    val customCategories by viewModel.customCategories.collectAsStateWithLifecycle()
+                    val customUnits by viewModel.customUnits.collectAsStateWithLifecycle()
                     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
                     val productToEdit by viewModel.productToEdit.collectAsStateWithLifecycle()
                     val activeReceipt by viewModel.activeReceiptTransaction.collectAsStateWithLifecycle()
@@ -95,11 +97,14 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(
                         currentScreen,
                         storeProfile.userMode,
+                        storeProfile.kasirShowProducts,
                         storeProfile.kasirShowDashboard,
                         storeProfile.kasirShowExpenses
                     ) {
                         if (storeProfile.userMode == "kasir") {
-                            if (currentScreen == Screen.DASHBOARD && !storeProfile.kasirShowDashboard) {
+                            if ((currentScreen == Screen.PRODUCTS || currentScreen == Screen.ADD_EDIT_PRODUCT) && !storeProfile.kasirShowProducts) {
+                                viewModel.navigateTo(Screen.POS)
+                            } else if (currentScreen == Screen.DASHBOARD && !storeProfile.kasirShowDashboard) {
                                 viewModel.navigateTo(Screen.POS)
                             } else if (currentScreen == Screen.EXPENSES && !storeProfile.kasirShowExpenses) {
                                 viewModel.navigateTo(Screen.POS)
@@ -110,11 +115,12 @@ class MainActivity : ComponentActivity() {
                     LakuKasirTheme(themeSetting = if (currentScreen == Screen.SPLASH) "light" else storeProfile.themeMode) {
                         Surface(
                             modifier = Modifier.fillMaxSize(),
-                            color = if (currentScreen == Screen.SPLASH) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.background
+                            color = if (currentScreen == Screen.SPLASH) Color(0xFFEBF5EC) else MaterialTheme.colorScheme.background
                         ) {
                             BackHandler(enabled = currentScreen != Screen.POS && currentScreen != Screen.SPLASH) {
+                                val canAccessProducts = storeProfile.userMode != "kasir" || storeProfile.kasirShowProducts
                                 when (currentScreen) {
-                                    Screen.ADD_EDIT_PRODUCT -> viewModel.navigateTo(Screen.PRODUCTS)
+                                    Screen.ADD_EDIT_PRODUCT -> viewModel.navigateTo(if (canAccessProducts) Screen.PRODUCTS else Screen.POS)
                                     Screen.SETTINGS -> viewModel.navigateTo(Screen.POS)
                                     Screen.RECEIPT_VIEW -> viewModel.navigateTo(Screen.POS)
                                     else -> viewModel.navigateTo(Screen.POS)
@@ -154,40 +160,66 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 Screen.PRODUCTS -> {
-                                    ProductListScreen(
-                                        viewModel = viewModel,
-                                        storeProfile = storeProfile,
-                                        onNavigate = { viewModel.navigateTo(it) },
-                                        onOpenSettings = { viewModel.navigateTo(Screen.SETTINGS) }
-                                    )
+                                    if (storeProfile.userMode == "kasir" && !storeProfile.kasirShowProducts) {
+                                        PosScreen(
+                                            viewModel = viewModel,
+                                            storeProfile = storeProfile,
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onOpenSettings = { viewModel.navigateTo(Screen.SETTINGS) },
+                                            onOpenCheckout = { viewModel.navigateTo(Screen.CHECKOUT) }
+                                        )
+                                    } else {
+                                        ProductListScreen(
+                                            viewModel = viewModel,
+                                            storeProfile = storeProfile,
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onOpenSettings = { viewModel.navigateTo(Screen.SETTINGS) }
+                                        )
+                                    }
                                 }
 
                                 Screen.ADD_EDIT_PRODUCT -> {
-                                    AddEditProductScreen(
-                                        productToEdit = productToEdit,
-                                        lang = storeProfile.language,
-                                        onBack = { viewModel.navigateTo(Screen.PRODUCTS) },
-                                        onCurrencyChanged = { newCurrency ->
-                                            viewModel.setCurrency(newCurrency)
-                                        },
-                                        onSave = { id, name, category, unit, barcode, costPrice, sellingPrice, stock, isUnlimited, minAlert, supplierName, supplierPhone, imageUri ->
-                                            viewModel.saveProduct(
-                                                id = id,
-                                                name = name,
-                                                category = category,
-                                                unit = unit,
-                                                barcode = barcode,
-                                                costPrice = costPrice,
-                                                sellingPrice = sellingPrice,
-                                                stock = stock,
-                                                isUnlimitedStock = isUnlimited,
-                                                minStockAlert = minAlert,
-                                                supplierName = supplierName,
-                                                supplierPhone = supplierPhone,
-                                                imageUri = imageUri
-                                            )
-                                        }
-                                    )
+                                    if (storeProfile.userMode == "kasir" && !storeProfile.kasirShowProducts) {
+                                        PosScreen(
+                                            viewModel = viewModel,
+                                            storeProfile = storeProfile,
+                                            onNavigate = { viewModel.navigateTo(it) },
+                                            onOpenSettings = { viewModel.navigateTo(Screen.SETTINGS) },
+                                            onOpenCheckout = { viewModel.navigateTo(Screen.CHECKOUT) }
+                                        )
+                                    } else {
+                                        AddEditProductScreen(
+                                            productToEdit = productToEdit,
+                                            lang = storeProfile.language,
+                                            customCategories = customCategories,
+                                            customUnits = customUnits,
+                                            showSupplierSection = storeProfile.showSupplierSectionInProductForm,
+                                            onAddCustomCategory = { name -> viewModel.addCustomCategory(name) },
+                                            onAddCustomUnit = { name -> viewModel.addCustomUnit(name) },
+                                            onToggleSupplierSection = { visible -> viewModel.setShowSupplierSection(visible) },
+                                            onBack = { viewModel.navigateTo(Screen.PRODUCTS) },
+                                            onCurrencyChanged = { newCurrency ->
+                                                viewModel.setCurrency(newCurrency)
+                                            },
+                                            onSave = { id, name, category, unit, barcode, costPrice, sellingPrice, stock, isUnlimited, minAlert, supplierName, supplierPhone, imageUri ->
+                                                viewModel.saveProduct(
+                                                    id = id,
+                                                    name = name,
+                                                    category = category,
+                                                    unit = unit,
+                                                    barcode = barcode,
+                                                    costPrice = costPrice,
+                                                    sellingPrice = sellingPrice,
+                                                    stock = stock,
+                                                    isUnlimitedStock = isUnlimited,
+                                                    minStockAlert = minAlert,
+                                                    supplierName = supplierName,
+                                                    supplierPhone = supplierPhone,
+                                                    imageUri = imageUri
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
 
                                 Screen.HISTORY -> {

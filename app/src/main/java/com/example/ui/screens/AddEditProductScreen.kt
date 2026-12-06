@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,10 +22,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
@@ -41,7 +45,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.rounded.Add
 import com.example.ui.components.BarcodeScannerDialog
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,8 +58,10 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -100,6 +109,12 @@ import java.util.UUID
 fun AddEditProductScreen(
     productToEdit: Product?,
     lang: String,
+    customCategories: List<String> = emptyList(),
+    customUnits: List<String> = emptyList(),
+    showSupplierSection: Boolean = true,
+    onAddCustomCategory: (String) -> String = { it.trim() },
+    onAddCustomUnit: (String) -> String = { it.trim() },
+    onToggleSupplierSection: ((Boolean) -> Unit)? = null,
     onBack: () -> Unit,
     onCurrencyChanged: ((String) -> Unit)? = null,
     onSave: (
@@ -146,9 +161,19 @@ fun AddEditProductScreen(
 
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
     var unitDropdownExpanded by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var showAddUnitDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showCurrencyDialog by remember { mutableStateOf(false) }
     var showBarcodeScanner by remember { mutableStateOf(false) }
+    var localShowSupplierSection by remember(showSupplierSection) { mutableStateOf(showSupplierSection) }
+
+    val availableCategories = remember(customCategories, category) {
+        Categories.mergeWithCustomCategories(customCategories, category)
+    }
+    val availableUnits = remember(customUnits, unit) {
+        Categories.mergeWithCustomUnits(customUnits, unit)
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -338,19 +363,29 @@ fun AddEditProductScreen(
             // Kategori dan Satuan (Berdampingan)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 // Kategori Dropdown
                 ExposedDropdownMenuBox(
                     expanded = categoryDropdownExpanded,
                     onExpandedChange = { categoryDropdownExpanded = !categoryDropdownExpanded },
-                    modifier = Modifier.weight(1.3f)
+                    modifier = Modifier.weight(1.35f)
                 ) {
                     OutlinedTextField(
                         value = LakuStrings.translateCategory(category, lang),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text(LakuStrings.get("category", lang)) },
+                        singleLine = true,
+                        maxLines = 1,
+                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                        label = {
+                            Text(
+                                text = LakuStrings.get("category", lang),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryDropdownExpanded) },
                         modifier = Modifier
                             .menuAnchor()
@@ -360,11 +395,55 @@ fun AddEditProductScreen(
                     )
                     ExposedDropdownMenu(
                         expanded = categoryDropdownExpanded,
-                        onDismissRequest = { categoryDropdownExpanded = false }
+                        onDismissRequest = { categoryDropdownExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.heightIn(max = 260.dp)
                     ) {
-                        Categories.ALL_CATEGORIES.forEach { cat ->
+                        DropdownMenuItem(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = EmeraldGreenPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = LakuStrings.get("add_custom_category_option", lang),
+                                    color = EmeraldGreenDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                categoryDropdownExpanded = false
+                                showAddCategoryDialog = true
+                            },
+                            modifier = Modifier.testTag("add_custom_category_option")
+                        )
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                        availableCategories.forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(LakuStrings.translateCategory(cat, lang), fontWeight = if (cat == category) FontWeight.Bold else FontWeight.Normal) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                text = {
+                                    Text(
+                                        text = LakuStrings.translateCategory(cat, lang),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (cat == category) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
                                 onClick = {
                                     category = cat
                                     categoryDropdownExpanded = false
@@ -378,13 +457,22 @@ fun AddEditProductScreen(
                 ExposedDropdownMenuBox(
                     expanded = unitDropdownExpanded,
                     onExpandedChange = { unitDropdownExpanded = !unitDropdownExpanded },
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(0.85f)
                 ) {
                     OutlinedTextField(
                         value = LakuStrings.translateUnit(unit, lang),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text(LakuStrings.get("unit", lang)) },
+                        singleLine = true,
+                        maxLines = 1,
+                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                        label = {
+                            Text(
+                                text = LakuStrings.get("unit", lang),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitDropdownExpanded) },
                         modifier = Modifier
                             .menuAnchor()
@@ -394,11 +482,58 @@ fun AddEditProductScreen(
                     )
                     ExposedDropdownMenu(
                         expanded = unitDropdownExpanded,
-                        onDismissRequest = { unitDropdownExpanded = false }
+                        onDismissRequest = { unitDropdownExpanded = false },
+                        matchTextFieldWidth = false,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .widthIn(min = 196.dp)
+                            .heightIn(max = 260.dp)
                     ) {
-                        Categories.ALL_UNITS.forEach { u ->
+                        DropdownMenuItem(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = EmeraldGreenPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = LakuStrings.get("add_custom_unit_option", lang),
+                                    color = EmeraldGreenDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                unitDropdownExpanded = false
+                                showAddUnitDialog = true
+                            },
+                            modifier = Modifier.testTag("add_custom_unit_option")
+                        )
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                        availableUnits.forEach { u ->
                             DropdownMenuItem(
-                                text = { Text(LakuStrings.translateUnit(u, lang), fontWeight = if (u == unit) FontWeight.Bold else FontWeight.Normal) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                text = {
+                                    Text(
+                                        text = LakuStrings.translateUnit(u, lang),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (u == unit) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
                                 onClick = {
                                     unit = u
                                     unitDropdownExpanded = false
@@ -579,43 +714,70 @@ fun AddEditProductScreen(
             }
 
             // Harga Modal / HPP & Harga Jual (Berdampingan)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = costPriceField,
-                    onValueChange = { newVal ->
-                        val formatted = FormatUtils.formatInputDotted(newVal.text)
-                        costPriceField = TextFieldValue(formatted, TextRange(formatted.length))
-                    },
-                    label = { Text(LakuStrings.get("cost_price", lang), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.SemiBold) },
-                    placeholder = { Text("0") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("cost_price_input"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val isCompactWidth = maxWidth < 400.dp
+                val costLabel = if (isCompactWidth && (lang == "id" || lang == "en")) {
+                    LakuStrings.get("cost_price_short", lang)
+                } else {
+                    LakuStrings.get("cost_price", lang)
+                }
+                val priceLabelFontSize = if (isCompactWidth) 12.sp else 13.sp
 
-                OutlinedTextField(
-                    value = sellingPriceField,
-                    onValueChange = { newVal ->
-                        val formatted = FormatUtils.formatInputDotted(newVal.text)
-                        sellingPriceField = TextFieldValue(formatted, TextRange(formatted.length))
-                    },
-                    label = { Text(LakuStrings.get("selling_price", lang), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.SemiBold) },
-                    placeholder = { Text("0") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("selling_price_input"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = costPriceField,
+                        onValueChange = { newVal ->
+                            val formatted = FormatUtils.formatInputDotted(newVal.text)
+                            costPriceField = TextFieldValue(formatted, TextRange(formatted.length))
+                        },
+                        label = {
+                            Text(
+                                text = costLabel,
+                                fontSize = priceLabelFontSize,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.SemiBold) },
+                        placeholder = { Text("0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cost_price_input"),
+                        singleLine = true,
+                        maxLines = 1,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = sellingPriceField,
+                        onValueChange = { newVal ->
+                            val formatted = FormatUtils.formatInputDotted(newVal.text)
+                            sellingPriceField = TextFieldValue(formatted, TextRange(formatted.length))
+                        },
+                        label = {
+                            Text(
+                                text = LakuStrings.get("selling_price", lang),
+                                fontSize = priceLabelFontSize,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.SemiBold) },
+                        placeholder = { Text("0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("selling_price_input"),
+                        singleLine = true,
+                        maxLines = 1,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
             }
 
             // Indikator Keuntungan / Margin Laba Otomatis dengan Mata Uang Terpilih
@@ -760,46 +922,109 @@ fun AddEditProductScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = LakuStrings.get("supplier_info_title", lang),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = EmeraldGreenDark,
-                            modifier = Modifier.weight(1f)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = LakuStrings.get("supplier_info_title", lang),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = EmeraldGreenDark
+                            )
+                            if (!localShowSupplierSection) {
+                                Text(
+                                    text = LakuStrings.get("supplier_section_hidden_hint", lang),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = localShowSupplierSection,
+                            onCheckedChange = { checked ->
+                                localShowSupplierSection = checked
+                                onToggleSupplierSection?.invoke(checked)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = EmeraldGreenPrimary
+                            ),
+                            modifier = Modifier.testTag("toggle_supplier_section_switch")
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    AnimatedVisibility(visible = localShowSupplierSection) {
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                    OutlinedTextField(
-                        value = supplierName,
-                        onValueChange = { supplierName = it },
-                        label = { Text(LakuStrings.get("supplier_name", lang)) },
-                        placeholder = { Text(LakuStrings.get("supplier_name_placeholder", lang)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("supplier_name_input"),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = supplierPhone,
-                        onValueChange = { supplierPhone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == '-' || ch == ' ' } },
-                        label = { Text(LakuStrings.get("supplier_phone", lang)) },
-                        placeholder = { Text("081234567890") },
-                        supportingText = {
-                            Text(
-                                text = LakuStrings.get("whatsapp_auto_format_hint", lang),
-                                fontSize = 11.sp
+                            OutlinedTextField(
+                                value = supplierName,
+                                onValueChange = { supplierName = it },
+                                label = { Text(LakuStrings.get("supplier_name", lang)) },
+                                placeholder = { Text(LakuStrings.get("supplier_name_placeholder", lang)) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("supplier_name_input"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
                             )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        trailingIcon = {
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedTextField(
+                                value = supplierPhone,
+                                onValueChange = { supplierPhone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == '-' || ch == ' ' } },
+                                label = { Text(LakuStrings.get("supplier_phone", lang)) },
+                                placeholder = { Text("081234567890") },
+                                supportingText = {
+                                    Text(
+                                        text = LakuStrings.get("whatsapp_auto_format_hint", lang),
+                                        fontSize = 11.sp
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                trailingIcon = {
+                                    if (supplierPhone.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                val normalized = FormatUtils.normalizeWhatsAppPhone(supplierPhone)
+                                                if (normalized.length < 7) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        LakuStrings.get("whatsapp_invalid", lang),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                } else {
+                                                    supplierPhone = normalized
+                                                    FormatUtils.openWhatsApp(
+                                                        context,
+                                                        normalized,
+                                                        "Halo ${supplierName.ifBlank { "Supplier" }}, kami dari toko ingin menanyakan pesanan stok barang."
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("test_supplier_whatsapp_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Call,
+                                                contentDescription = LakuStrings.get("open_whatsapp", lang),
+                                                tint = Color(0xFF25D366)
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("supplier_phone_input"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
                             if (supplierPhone.isNotBlank()) {
-                                IconButton(
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
                                     onClick = {
                                         val normalized = FormatUtils.normalizeWhatsAppPhone(supplierPhone)
                                         if (normalized.length < 7) {
@@ -817,63 +1042,28 @@ fun AddEditProductScreen(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.testTag("test_supplier_whatsapp_button")
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Call,
-                                        contentDescription = LakuStrings.get("open_whatsapp", lang),
-                                        tint = Color(0xFF25D366)
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = LakuStrings.get("open_whatsapp", lang),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
                                     )
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("supplier_phone_input"),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    if (supplierPhone.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                val normalized = FormatUtils.normalizeWhatsAppPhone(supplierPhone)
-                                if (normalized.length < 7) {
-                                    Toast.makeText(
-                                        context,
-                                        LakuStrings.get("whatsapp_invalid", lang),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    supplierPhone = normalized
-                                    FormatUtils.openWhatsApp(
-                                        context,
-                                        normalized,
-                                        "Halo ${supplierName.ifBlank { "Supplier" }}, kami dari toko ingin menanyakan pesanan stok barang."
-                                    )
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
-                            shape = RoundedCornerShape(18.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Call,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = LakuStrings.get("open_whatsapp", lang),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
                         }
                     }
                 }
@@ -939,4 +1129,130 @@ fun AddEditProductScreen(
             }
         )
     }
+
+    if (showAddCategoryDialog) {
+        CustomOptionInputDialog(
+            title = LakuStrings.get("add_custom_category_title", lang),
+            label = LakuStrings.get("add_custom_category_label", lang),
+            placeholder = LakuStrings.get("add_custom_category_placeholder", lang),
+            emptyError = LakuStrings.get("custom_value_empty_error", lang),
+            saveLabel = LakuStrings.get("save", lang),
+            cancelLabel = LakuStrings.get("cancel", lang),
+            inputTag = "custom_category_dialog_input",
+            saveTag = "custom_category_dialog_save",
+            cancelTag = "custom_category_dialog_cancel",
+            onDismiss = { showAddCategoryDialog = false },
+            onSave = { rawName ->
+                val savedCategory = onAddCustomCategory(rawName)
+                category = savedCategory
+                showAddCategoryDialog = false
+                Toast.makeText(
+                    context,
+                    "${LakuStrings.get("custom_category_saved_toast", lang)} $savedCategory",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+
+    if (showAddUnitDialog) {
+        CustomOptionInputDialog(
+            title = LakuStrings.get("add_custom_unit_title", lang),
+            label = LakuStrings.get("add_custom_unit_label", lang),
+            placeholder = LakuStrings.get("add_custom_unit_placeholder", lang),
+            emptyError = LakuStrings.get("custom_value_empty_error", lang),
+            saveLabel = LakuStrings.get("save", lang),
+            cancelLabel = LakuStrings.get("cancel", lang),
+            inputTag = "custom_unit_dialog_input",
+            saveTag = "custom_unit_dialog_save",
+            cancelTag = "custom_unit_dialog_cancel",
+            onDismiss = { showAddUnitDialog = false },
+            onSave = { rawName ->
+                val savedUnit = onAddCustomUnit(rawName)
+                unit = savedUnit
+                showAddUnitDialog = false
+                Toast.makeText(
+                    context,
+                    "${LakuStrings.get("custom_unit_saved_toast", lang)} $savedUnit",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomOptionInputDialog(
+    title: String,
+    label: String,
+    placeholder: String,
+    emptyError: String,
+    saveLabel: String,
+    cancelLabel: String,
+    inputTag: String,
+    saveTag: String,
+    cancelTag: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var inputValue by remember { mutableStateOf("") }
+    var inputError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(text = title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = inputValue,
+                    onValueChange = {
+                        inputValue = it
+                        inputError = null
+                    },
+                    label = { Text(label) },
+                    placeholder = { Text(placeholder) },
+                    isError = inputError != null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(inputTag)
+                )
+                if (inputError != null) {
+                    Text(
+                        text = inputError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = inputValue.trim()
+                    if (trimmed.isEmpty()) {
+                        inputError = emptyError
+                    } else {
+                        onSave(trimmed)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                modifier = Modifier.testTag(saveTag)
+            ) {
+                Text(saveLabel, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag(cancelTag)
+            ) {
+                Text(cancelLabel)
+            }
+        }
+    )
 }

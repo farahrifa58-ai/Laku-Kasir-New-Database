@@ -38,6 +38,9 @@ data class StoreProfile(
     // User Mode & Multi-Device Role Permissions
     val userMode: String = "owner",       // local device active mode: "owner" or "kasir"
     val ownerPinHash: String = "",        // synced SHA-256 hash of Owner PIN
-    val kasirShowDashboard: Boolean = true,
-    val kasirShowExpenses: Boolean = true
+    val kasirShowProducts: Boolean = false,
+    val kasirShowDashboard: Boolean = false,
+    val kasirShowExpenses: Boolean = false,
+    // Product form display preferences
+    val showSupplierSectionInProductForm: Boolean = true
 )

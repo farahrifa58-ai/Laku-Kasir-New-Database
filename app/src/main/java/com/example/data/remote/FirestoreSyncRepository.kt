@@ -70,8 +70,8 @@ data class CloudStoreSettings(
     val language: String = "id",
     val currencyCode: String = "IDR",
     val ownerPinHash: String = "",
-    val kasirShowDashboard: Boolean = true,
-    val kasirShowExpenses: Boolean = true,
+    val kasirShowDashboard: Boolean = false,
+    val kasirShowExpenses: Boolean = false,
     val catalogSeeded: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

@@ -402,6 +402,7 @@ object LakuStrings {
         "generate_barcode" -> "Buat Barcode Otomatis"
         "change_country" -> "Ganti Negara"
         "cost_price" -> "Harga Modal (HPP)"
+        "cost_price_short" -> "Harga Modal"
         "selling_price" -> "Harga Jual"
         "est_profit_margin" -> "Estimasi Keuntungan / Margin:"
         "loss_warning" -> "Peringatan Rugi:"
@@ -633,6 +634,22 @@ object LakuStrings {
         "switched_to_kasir" -> "Perangkat sekarang dalam Mode Kasir"
         "role_owner_short" -> "Owner"
         "role_kasir_short" -> "Kasir"
+
+        // Custom Category & Unit + Supplier Toggle + Kasir Products Tab
+        "add_custom_category_option" -> "Tambah Kategori Baru"
+        "add_custom_unit_option" -> "Tambah Satuan Baru"
+        "add_custom_category_title" -> "Tambah Kategori Baru"
+        "add_custom_category_label" -> "Nama Kategori"
+        "add_custom_category_placeholder" -> "Contoh: Kopi & Teh, Kue, Aksesoris"
+        "add_custom_unit_title" -> "Tambah Satuan Baru"
+        "add_custom_unit_label" -> "Nama Satuan"
+        "add_custom_unit_placeholder" -> "Contoh: paket, dus, porsi, liter"
+        "custom_value_empty_error" -> "Nama tidak boleh kosong"
+        "custom_category_saved_toast" -> "Kategori ditambahkan:"
+        "custom_unit_saved_toast" -> "Satuan ditambahkan:"
+        "supplier_section_hidden_hint" -> "Bagian supplier disembunyikan (data lama tetap aman)"
+        "kasir_show_products_label" -> "Tampilkan Tab Produk di Mode Kasir"
+        "kasir_show_products_desc" -> "Izinkan kasir mengelola, menambah, atau mengedit master produk"
 
         else -> key
     }
@@ -933,6 +950,7 @@ object LakuStrings {
         "generate_barcode" -> "Auto Barcode"
         "change_country" -> "Change Country"
         "cost_price" -> "Cost Price (COGS)"
+        "cost_price_short" -> "Cost Price"
         "selling_price" -> "Selling Price"
         "est_profit_margin" -> "Estimated Profit / Margin:"
         "loss_warning" -> "Loss Warning:"
@@ -1164,6 +1182,22 @@ object LakuStrings {
         "switched_to_kasir" -> "Device is now in Cashier Mode"
         "role_owner_short" -> "Owner"
         "role_kasir_short" -> "Cashier"
+
+        // Custom Category & Unit + Supplier Toggle + Kasir Products Tab
+        "add_custom_category_option" -> "Add New Category"
+        "add_custom_unit_option" -> "Add New Unit"
+        "add_custom_category_title" -> "Add New Category"
+        "add_custom_category_label" -> "Category Name"
+        "add_custom_category_placeholder" -> "Example: Coffee & Tea, Bakery, Accessories"
+        "add_custom_unit_title" -> "Add New Unit"
+        "add_custom_unit_label" -> "Unit Name"
+        "add_custom_unit_placeholder" -> "Example: bundle, box, portion, liter"
+        "custom_value_empty_error" -> "Name cannot be empty"
+        "custom_category_saved_toast" -> "Category added:"
+        "custom_unit_saved_toast" -> "Unit added:"
+        "supplier_section_hidden_hint" -> "Supplier fields hidden (existing data stays safe)"
+        "kasir_show_products_label" -> "Show Products Tab in Cashier Mode"
+        "kasir_show_products_desc" -> "Allow cashiers to manage, add, or edit master products"
 
         else -> key
     }

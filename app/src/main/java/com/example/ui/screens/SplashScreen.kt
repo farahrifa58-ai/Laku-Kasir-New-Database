@@ -51,7 +51,7 @@ fun SplashScreen(
 
     val backgroundBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFE8F5E9), // Mint green
+            Color(0xFFEBF5EC), // Soft mint green matching system splash background
             Color(0xFFC8E6C9), // Fresh light green
             Color(0xFFFFFFFF), // Crisp pure white
             Color(0xFFFFFFFF)

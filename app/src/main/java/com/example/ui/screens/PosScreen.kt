@@ -127,6 +127,7 @@ fun PosScreen(
     val lang = storeProfile.language
     val products by viewModel.filteredPosProducts.collectAsState()
     val allProductsCount by viewModel.allProducts.collectAsState()
+    val customCategories by viewModel.customCategories.collectAsState()
     val cart by viewModel.cart.collectAsState()
     val searchQuery by viewModel.posSearchQuery.collectAsState()
     val selectedCategory by viewModel.posSelectedCategory.collectAsState()
@@ -140,7 +141,14 @@ fun PosScreen(
     var productForKgDialog by remember { mutableStateOf<Product?>(null) }
     var showBarcodeScanner by remember { mutableStateOf(false) }
 
-    val categoriesList = listOf("Semua") + Categories.ALL_CATEGORIES
+    val categoriesList = remember(customCategories, allProductsCount) {
+        listOf("Semua") + Categories.mergeWithCustomCategories(
+            customCategories + allProductsCount.map { it.category }
+        )
+    }
+
+    val isOwnerMode = storeProfile.userMode != "kasir"
+    val canManageProducts = isOwnerMode || storeProfile.kasirShowProducts
 
     val bg = MaterialTheme.colorScheme.background
     Scaffold(
@@ -155,12 +163,12 @@ fun PosScreen(
             )
         },
         bottomBar = {
-            val isOwnerMode = storeProfile.userMode != "kasir"
             AppBottomBar(
                 currentScreen = Screen.POS,
                 cartItemCount = cart.size,
                 lang = lang,
                 onNavigate = onNavigate,
+                showProducts = canManageProducts,
                 showExpenses = isOwnerMode || storeProfile.kasirShowExpenses,
                 showDashboard = isOwnerMode || storeProfile.kasirShowDashboard
             )
@@ -177,7 +185,7 @@ fun PosScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(bg)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 0.dp)
             ) {
 
                 // Search Bar with Barcode Scanner Button
@@ -216,12 +224,12 @@ fun PosScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Category Filter Chips
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+                    contentPadding = PaddingValues(vertical = 0.dp)
                 ) {
                     items(categoriesList) { cat ->
                         val isSelected = cat.equals(selectedCategory, ignoreCase = true)
@@ -239,7 +247,7 @@ fun PosScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 // Product Catalog List or Empty State
                 if (allProductsCount.isEmpty()) {
@@ -289,45 +297,47 @@ fun PosScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Button(
-                                    onClick = {
-                                        viewModel.productToEdit.value = null
-                                        onNavigate(Screen.ADD_EDIT_PRODUCT)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("pos_empty_add_product_button")
-                                ) {
-                                    Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color.White)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(LakuStrings.get("add_product_btn", lang), fontWeight = FontWeight.Bold, color = Color.White)
-                                }
+                                if (canManageProducts) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Button(
+                                        onClick = {
+                                            viewModel.productToEdit.value = null
+                                            onNavigate(Screen.ADD_EDIT_PRODUCT)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pos_empty_add_product_button")
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color.White)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(LakuStrings.get("add_product_btn", lang), fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
 
-                                Spacer(modifier = Modifier.height(10.dp))
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.loadDemoSampleProducts { added ->
-                                            val msg = if (added > 0) {
-                                                LakuStrings.get("cafe_samples_loaded_toast", lang)
-                                            } else {
-                                                LakuStrings.get("cafe_samples_already_loaded", lang)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.loadDemoSampleProducts { added ->
+                                                val msg = if (added > 0) {
+                                                    LakuStrings.get("cafe_samples_loaded_toast", lang)
+                                                } else {
+                                                    LakuStrings.get("cafe_samples_already_loaded", lang)
+                                                }
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             }
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldGreenDark),
-                                    border = BorderStroke(1.dp, EmeraldGreenPrimary),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("pos_load_demo_products_button")
-                                ) {
-                                    Icon(Icons.Default.Stars, contentDescription = null, tint = Color(0xFFF57C00), modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(LakuStrings.get("load_demo_products", lang), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldGreenDark),
+                                        border = BorderStroke(1.dp, EmeraldGreenPrimary),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pos_load_demo_products_button")
+                                    ) {
+                                        Icon(Icons.Default.Stars, contentDescription = null, tint = Color(0xFFF57C00), modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(LakuStrings.get("load_demo_products", lang), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -349,9 +359,9 @@ fun PosScreen(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = if (cart.isNotEmpty()) 84.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = if (cart.isNotEmpty()) 80.dp else 10.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .background(bg)
@@ -540,7 +550,7 @@ fun PosProductCard(
     val isAtStockLimit = !product.isUnlimitedStock && cartQuantity + 1.0 > product.stock + 0.0001
 
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier
@@ -551,7 +561,7 @@ fun PosProductCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(106.dp)
+                    .height(74.dp)
                     .background(EmeraldGreenPrimary.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -573,7 +583,7 @@ fun PosProductCard(
                         imageVector = Icons.Default.Inventory,
                         contentDescription = null,
                         tint = EmeraldGreenPrimary,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
 
@@ -622,13 +632,13 @@ fun PosProductCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(10.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = product.name,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
                     minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -636,34 +646,24 @@ fun PosProductCard(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Text(
-                    text = LakuStrings.translateCategory(product.category, lang),
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = FormatUtils.formatRupiah(product.sellingPrice),
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         color = EmeraldGreenDark,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "/${LakuStrings.translateUnit(product.unit, lang)}",
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
 
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
 
                 Text(
                     text = if (product.isUnlimitedStock) {
@@ -671,7 +671,8 @@ fun PosProductCard(
                     } else {
                         "${LakuStrings.get("stock_prefix", lang)} ${FormatUtils.formatQty(product.stock, product.unit)}"
                     },
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     fontWeight = if (product.isLowStock && !product.isUnlimitedStock) FontWeight.Bold else FontWeight.Normal,
                     color = when {
                         product.isUnlimitedStock -> EmeraldGreenPrimary
@@ -682,7 +683,7 @@ fun PosProductCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
                 if (cartQuantity > 0.0) {
                     Row(
@@ -690,37 +691,38 @@ fun PosProductCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(EmeraldGreenPrimary.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .height(34.dp)
+                            .background(EmeraldGreenPrimary.copy(alpha = 0.1f), RoundedCornerShape(9.dp))
+                            .padding(horizontal = 4.dp)
                     ) {
                         IconButton(
                             onClick = onDecrement,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Remove,
                                 contentDescription = LakuStrings.get("delete", lang),
                                 tint = EmeraldGreenDark,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
 
                         Text(
                             text = if (cartQuantity % 1.0 == 0.0) "${cartQuantity.toInt()}" else String.format(java.util.Locale.US, "%.2f", cartQuantity),
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             color = EmeraldGreenDark
                         )
 
                         IconButton(
                             onClick = onIncrement,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = LakuStrings.get("add_btn", lang),
                                 tint = if (isAtStockLimit) MaterialTheme.colorScheme.outline else EmeraldGreenDark,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -730,11 +732,11 @@ fun PosProductCard(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant else EmeraldGreenPrimary
                         ),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
+                            .height(34.dp)
                             .testTag("add_to_cart_${product.id}")
                     ) {
                         if (!isOutOfStock) {
@@ -742,7 +744,7 @@ fun PosProductCard(
                                 imageVector = Icons.Default.AddShoppingCart,
                                 contentDescription = LakuStrings.get("add_btn", lang),
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                         }
@@ -752,7 +754,7 @@ fun PosProductCard(
                                 product.unit.equals("kg", ignoreCase = true) -> LakuStrings.get("choose_kg_btn", lang)
                                 else -> LakuStrings.get("add_btn", lang)
                             },
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
                             maxLines = 1,
