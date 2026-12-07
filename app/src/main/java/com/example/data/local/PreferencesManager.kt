@@ -229,6 +229,50 @@ class PreferencesManager(context: Context) {
         prefs.edit().putLong("last_cloud_sync_timestamp", ts).apply()
     }
 
+    fun hasPendingSettingsSync(): Boolean {
+        return prefs.getBoolean("pending_settings_sync", false)
+    }
+
+    fun setPendingSettingsSync(pending: Boolean) {
+        prefs.edit().putBoolean("pending_settings_sync", pending).apply()
+    }
+
+    fun addPendingDelete(type: String, syncId: String) {
+        val cleanType = type.trim()
+        val cleanId = syncId.trim()
+        if (cleanType.isEmpty() || cleanId.isEmpty()) return
+        val key = "$cleanType:$cleanId"
+        val current = loadStringList("pending_cloud_deletes")
+        if (key !in current) {
+            saveStringList("pending_cloud_deletes", current + key)
+        }
+    }
+
+    fun removePendingDelete(type: String, syncId: String) {
+        val cleanType = type.trim()
+        val cleanId = syncId.trim()
+        if (cleanType.isEmpty() || cleanId.isEmpty()) return
+        val key = "$cleanType:$cleanId"
+        val current = loadStringList("pending_cloud_deletes")
+        if (key in current) {
+            saveStringList("pending_cloud_deletes", current.filterNot { it == key })
+        }
+    }
+
+    fun isPendingDelete(type: String, syncId: String): Boolean {
+        if (syncId.isBlank()) return false
+        val key = "${type.trim()}:${syncId.trim()}"
+        return key in loadStringList("pending_cloud_deletes")
+    }
+
+    fun getPendingDeletes(): List<Pair<String, String>> {
+        return loadStringList("pending_cloud_deletes").mapNotNull { entry ->
+            val idx = entry.indexOf(':')
+            if (idx <= 0 || idx >= entry.lastIndex) null
+            else entry.substring(0, idx) to entry.substring(idx + 1)
+        }
+    }
+
     companion object {
         fun hashPin(uid: String?, pin: String): String {
             val cleanPin = pin.trim()

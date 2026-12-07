@@ -23,7 +23,8 @@ data class Product(
     val createdAt: Long = System.currentTimeMillis(),
     val syncId: String = UUID.randomUUID().toString(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val isSynced: Boolean = false
+    val isSynced: Boolean = false,
+    val displayOrder: Int = 0
 ) {
     val isLowStock: Boolean
         get() = !isUnlimitedStock && stock <= minStockAlert

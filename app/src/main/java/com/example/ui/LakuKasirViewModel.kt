@@ -1,6 +1,10 @@
 package com.example.ui
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -39,6 +43,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,7 +81,8 @@ class LakuKasirViewModel(
     private val transactionDao: TransactionDao,
     private val expenseDao: ExpenseDao,
     private val prefsManager: PreferencesManager,
-    private val syncRepository: FirestoreSyncRepository
+    private val syncRepository: FirestoreSyncRepository,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val storeProfile: StateFlow<StoreProfile> = prefsManager.storeProfile
@@ -89,6 +96,9 @@ class LakuKasirViewModel(
 
     private val _lastCloudSyncTimestamp = MutableStateFlow(prefsManager.getLastCloudSyncTimestamp())
     val lastCloudSyncTimestamp: StateFlow<Long> = _lastCloudSyncTimestamp.asStateFlow()
+
+    private val _pendingBackupCount = MutableStateFlow(0)
+    val pendingBackupCount: StateFlow<Int> = _pendingBackupCount.asStateFlow()
 
     // Trial Limit & Activation Dialog States
     val trialLimitDialogMessage = MutableStateFlow<String?>(null)
@@ -160,12 +170,65 @@ class LakuKasirViewModel(
 
     private var syncJobsStarted = false
     private val syncJobs = mutableListOf<Job>()
+    private val syncFlushMutex = Mutex()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     init {
+        registerConnectivityObserver()
         viewModelScope.launch {
             backfillMissingSyncIds()
+            refreshPendingBackupCount()
             bootstrapAndStartCloudSync()
         }
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val ctx = appContext ?: return true
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun registerConnectivityObserver() {
+        val ctx = appContext ?: return
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    viewModelScope.launch {
+                        if (currentUserId.isNotBlank() && hasPendingLocalChanges()) {
+                            flushUnsyncedQueue(forceSettingsPush = false)
+                        }
+                    }
+                }
+            }
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            // Safe fallback if system service or callback registration is unavailable
+        }
+    }
+
+    private suspend fun hasPendingLocalChanges(): Boolean {
+        refreshPendingBackupCount()
+        return _pendingBackupCount.value > 0
+    }
+
+    private suspend fun refreshPendingBackupCount() {
+        val unsyncedProducts = productDao.getAllProductsOnce().count { !it.isSynced }
+        val unsyncedTransactions = transactionDao.getAllTransactionsOnce().count { !it.isSynced && it.items.isNotEmpty() }
+        val unsyncedExpenses = expenseDao.getAllExpensesOnce().count { !it.isSynced }
+        val pendingDeletes = prefsManager.getPendingDeletes().size
+        val pendingSettings = if (prefsManager.hasPendingSettingsSync()) 1 else 0
+        _pendingBackupCount.value = unsyncedProducts + unsyncedTransactions + unsyncedExpenses + pendingDeletes + pendingSettings
     }
 
     private suspend fun backfillMissingSyncIds() {
@@ -208,11 +271,21 @@ class LakuKasirViewModel(
                         cafeSampleProducts().forEach { productDao.insert(it) }
                         prefsManager.markCafeSamplesSeeded()
                     }
-                    syncRepository.upsertStoreSettings(
+                    val settingsRes = syncRepository.upsertStoreSettings(
                         profile = storeProfile.value,
                         catalogSeeded = prefsManager.hasSeededCafeSamples()
                     )
-                    pushAllUnsyncedToCloud()
+                    if (settingsRes.isFailure) {
+                        prefsManager.setPendingSettingsSync(true)
+                    } else {
+                        prefsManager.setPendingSettingsSync(false)
+                    }
+                    val allFlushed = flushUnsyncedQueue(forceSettingsPush = false)
+                    if (settingsRes.isSuccess && allFlushed) {
+                        markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError("Sebagian data menunggu koneksi")
+                    }
                 } else {
                     // Secondary or returning device: adopt cloud store settings (preserving local device userMode & local logo)
                     if (!prefsManager.hasMigratedCloudKasirDefaultsV2() &&
@@ -246,9 +319,21 @@ class LakuKasirViewModel(
                         cafeSampleProducts().forEach { productDao.insert(it) }
                         prefsManager.markCafeSamplesSeeded()
                     }
-                    pushAllUnsyncedToCloud()
+                    if (prefsManager.hasPendingSettingsSync()) {
+                        syncRepository.upsertStoreSettings(
+                            profile = storeProfile.value,
+                            catalogSeeded = cloudSettings.catalogSeeded || prefsManager.hasSeededCafeSamples()
+                        ).onSuccess {
+                            prefsManager.setPendingSettingsSync(false)
+                        }
+                    }
+                    val allFlushed = flushUnsyncedQueue(forceSettingsPush = false)
+                    if (allFlushed) {
+                        markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError("Sebagian data menunggu koneksi")
+                    }
                 }
-                markSyncedNow()
             },
             onFailure = { error ->
                 // Offline fallback: still seed 4 cafe samples locally if brand new install
@@ -256,6 +341,7 @@ class LakuKasirViewModel(
                     cafeSampleProducts().forEach { productDao.insert(it) }
                     prefsManager.markCafeSamplesSeeded()
                 }
+                refreshPendingBackupCount()
                 _syncState.value = SyncState.OfflineOrError(error.localizedMessage ?: "Offline")
             }
         )
@@ -275,9 +361,17 @@ class LakuKasirViewModel(
                 }
                 .collect { result ->
                     if (result != null && !result.hasPendingWrites) {
-                        result.items.firstOrNull()?.let { cloudSettings ->
-                            applyCloudSettingsToLocal(cloudSettings)
-                            if (!result.isFromCache) markSyncedNow()
+                        if (prefsManager.hasPendingSettingsSync()) {
+                            if (!result.isFromCache) {
+                                launch { flushUnsyncedQueue(forceSettingsPush = true) }
+                            }
+                        } else {
+                            result.items.firstOrNull()?.let { cloudSettings ->
+                                applyCloudSettingsToLocal(cloudSettings)
+                                if (!result.isFromCache && !hasPendingLocalChanges()) {
+                                    markSyncedNow()
+                                }
+                            }
                         }
                     }
                 }
@@ -292,7 +386,15 @@ class LakuKasirViewModel(
                 .collect { result ->
                     if (!result.hasPendingWrites) {
                         mergeCloudProducts(result.items, isFromServer = !result.isFromCache)
-                        if (!result.isFromCache) markSyncedNow()
+                        if (!result.isFromCache) {
+                            if (hasPendingLocalChanges()) {
+                                launch { flushUnsyncedQueue(forceSettingsPush = false) }
+                            } else {
+                                markSyncedNow()
+                            }
+                        } else {
+                            refreshPendingBackupCount()
+                        }
                     }
                 }
         }
@@ -306,7 +408,15 @@ class LakuKasirViewModel(
                 .collect { result ->
                     if (!result.hasPendingWrites) {
                         mergeCloudTransactions(result.items, isFromServer = !result.isFromCache)
-                        if (!result.isFromCache) markSyncedNow()
+                        if (!result.isFromCache) {
+                            if (hasPendingLocalChanges()) {
+                                launch { flushUnsyncedQueue(forceSettingsPush = false) }
+                            } else {
+                                markSyncedNow()
+                            }
+                        } else {
+                            refreshPendingBackupCount()
+                        }
                     }
                 }
         }
@@ -320,7 +430,15 @@ class LakuKasirViewModel(
                 .collect { result ->
                     if (!result.hasPendingWrites) {
                         mergeCloudExpenses(result.items, isFromServer = !result.isFromCache)
-                        if (!result.isFromCache) markSyncedNow()
+                        if (!result.isFromCache) {
+                            if (hasPendingLocalChanges()) {
+                                launch { flushUnsyncedQueue(forceSettingsPush = false) }
+                            } else {
+                                markSyncedNow()
+                            }
+                        } else {
+                            refreshPendingBackupCount()
+                        }
                     }
                 }
         }
@@ -385,9 +503,11 @@ class LakuKasirViewModel(
         val localList = productDao.getAllProductsOnce()
         val localBySyncId = localList.associateBy { it.syncId }.toMutableMap()
         val cloudIds = HashSet<String>()
+        var nextNewDisplayOrder = (localList.minOfOrNull { it.displayOrder } ?: 0) - 1
 
         for (cp in cloudItems) {
             cloudIds.add(cp.syncId)
+            if (prefsManager.isPendingDelete("product", cp.syncId)) continue
             if (cp.category.isNotBlank()) prefsManager.addCustomCategory(cp.category)
             if (cp.unit.isNotBlank()) prefsManager.addCustomUnit(cp.unit)
             val existing = localBySyncId[cp.syncId]
@@ -417,7 +537,8 @@ class LakuKasirViewModel(
                     createdAt = cp.clientCreatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
                     syncId = cp.syncId,
                     updatedAt = cloudUpdatedAt,
-                    isSynced = true
+                    isSynced = true,
+                    displayOrder = nextNewDisplayOrder--
                 )
                 productDao.insert(newProd)
             } else if (!existing.isSynced && isFromServer) {
@@ -471,6 +592,7 @@ class LakuKasirViewModel(
 
         for (ct in cloudItems) {
             cloudIds.add(ct.syncId)
+            if (prefsManager.isPendingDelete("tx", ct.syncId)) continue
             val existing = localBySyncId[ct.syncId]
             val cloudUpdatedAt = ct.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
             val itemsJson = FirestoreSyncRepository.itemsMapsToJsonString(ct.items)
@@ -545,6 +667,7 @@ class LakuKasirViewModel(
 
         for (ce in cloudItems) {
             cloudIds.add(ce.syncId)
+            if (prefsManager.isPendingDelete("expense", ce.syncId)) continue
             val existing = localBySyncId[ce.syncId]
             val cloudUpdatedAt = ce.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
 
@@ -589,21 +712,89 @@ class LakuKasirViewModel(
         }
     }
 
-    private suspend fun pushAllUnsyncedToCloud() {
+    private suspend fun flushUnsyncedQueue(forceSettingsPush: Boolean = false): Boolean = syncFlushMutex.withLock {
+        if (currentUserId.isBlank()) return@withLock false
+        if (!isNetworkAvailable()) {
+            refreshPendingBackupCount()
+            _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+            return@withLock false
+        }
+
+        _syncState.value = SyncState.Syncing
+        var allSuccess = true
+        var lastErrorMsg: String? = null
+
+        // 1. Pending Deletes (so deleted offline records don't resurrect)
+        prefsManager.getPendingDeletes().forEach { (type, syncId) ->
+            val res = when (type) {
+                "product" -> syncRepository.deleteProduct(syncId)
+                "tx" -> syncRepository.deleteTransaction(syncId)
+                "expense" -> syncRepository.deleteExpense(syncId)
+                else -> Result.success(Unit)
+            }
+            if (res.isSuccess) {
+                prefsManager.removePendingDelete(type, syncId)
+            } else {
+                allSuccess = false
+                lastErrorMsg = res.exceptionOrNull()?.localizedMessage
+            }
+        }
+
+        // 2. Pending Settings
+        if (forceSettingsPush || prefsManager.hasPendingSettingsSync()) {
+            val settingsResult = syncRepository.upsertStoreSettings(
+                profile = storeProfile.value,
+                catalogSeeded = prefsManager.hasSeededCafeSamples()
+            )
+            if (settingsResult.isSuccess) {
+                prefsManager.setPendingSettingsSync(false)
+            } else {
+                prefsManager.setPendingSettingsSync(true)
+                allSuccess = false
+                lastErrorMsg = settingsResult.exceptionOrNull()?.localizedMessage
+            }
+        }
+
+        // 3. Unsynced Products (new, edited, or stock changed)
         productDao.getAllProductsOnce().filter { !it.isSynced }.forEach { product ->
-            if (syncRepository.upsertProduct(product).isSuccess) {
+            val res = syncRepository.upsertProduct(product)
+            if (res.isSuccess) {
                 productDao.markSynced(product.id)
+            } else {
+                allSuccess = false
+                lastErrorMsg = res.exceptionOrNull()?.localizedMessage
             }
         }
+
+        // 4. Unsynced Transactions (new offline transactions or offline Kasbon payments)
         transactionDao.getAllTransactionsOnce().filter { !it.isSynced && it.items.isNotEmpty() }.forEach { tx ->
-            if (syncRepository.createTransaction(tx).isSuccess) {
+            val res = syncRepository.createTransaction(tx)
+            if (res.isSuccess) {
                 transactionDao.markSynced(tx.id)
+            } else {
+                allSuccess = false
+                lastErrorMsg = res.exceptionOrNull()?.localizedMessage
             }
         }
+
+        // 5. Unsynced Expenses
         expenseDao.getAllExpensesOnce().filter { !it.isSynced }.forEach { expense ->
-            if (syncRepository.upsertExpense(expense).isSuccess) {
+            val res = syncRepository.upsertExpense(expense)
+            if (res.isSuccess) {
                 expenseDao.markSynced(expense.id)
+            } else {
+                allSuccess = false
+                lastErrorMsg = res.exceptionOrNull()?.localizedMessage
             }
+        }
+
+        refreshPendingBackupCount()
+        if (allSuccess && _pendingBackupCount.value == 0) {
+            markSyncedNow()
+            return@withLock true
+        } else {
+            _syncState.value = SyncState.OfflineOrError(lastErrorMsg ?: "Menunggu koneksi internet")
+            return@withLock false
         }
     }
 
@@ -614,28 +805,24 @@ class LakuKasirViewModel(
         _syncState.value = SyncState.Synced(now)
     }
 
-    fun triggerManualSync(onCompleted: (() -> Unit)? = null) {
+    fun triggerManualSync(onCompleted: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
-            _syncState.value = SyncState.Syncing
-            val settingsResult = syncRepository.upsertStoreSettings(
-                profile = storeProfile.value,
-                catalogSeeded = prefsManager.hasSeededCafeSamples()
-            )
-            pushAllUnsyncedToCloud()
-            if (settingsResult.isSuccess) {
-                markSyncedNow()
-            } else {
-                _syncState.value = SyncState.OfflineOrError(
-                    settingsResult.exceptionOrNull()?.localizedMessage ?: "Sync error"
-                )
-            }
-            onCompleted?.invoke()
+            val success = flushUnsyncedQueue(forceSettingsPush = true)
+            onCompleted?.invoke(success)
         }
     }
 
     override fun onCleared() {
         super.onCleared()
         syncJobs.forEach { it.cancel() }
+        networkCallback?.let { cb ->
+            try {
+                val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+        }
+        networkCallback = null
     }
 
     private fun cafeSampleProducts(): List<Product> = listOf(
@@ -781,9 +968,20 @@ class LakuKasirViewModel(
                 kasirShowExpenses = false
             )
             prefsManager.saveStoreProfile(resetProfile)
+            prefsManager.setPendingSettingsSync(true)
             viewModelScope.launch {
-                if (syncRepository.upsertStoreSettings(resetProfile, prefsManager.hasSeededCafeSamples()).isSuccess) {
-                    markSyncedNow()
+                refreshPendingBackupCount()
+                if (!isNetworkAvailable()) {
+                    _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                    return@launch
+                }
+                val res = syncRepository.upsertStoreSettings(resetProfile, prefsManager.hasSeededCafeSamples())
+                if (res.isSuccess) {
+                    prefsManager.setPendingSettingsSync(false)
+                    refreshPendingBackupCount()
+                    if (_pendingBackupCount.value == 0) markSyncedNow()
+                } else {
+                    _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                 }
             }
         } else {
@@ -1020,18 +1218,38 @@ class LakuKasirViewModel(
             onSuccess(savedTx)
 
             // Sync transaction & atomic stock decrements in background
+            refreshPendingBackupCount()
             launch {
-                if (syncRepository.createTransaction(savedTx).isSuccess) {
+                if (!isNetworkAvailable()) {
+                    _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                    return@launch
+                }
+                var allOk = true
+                var errMsg: String? = null
+                val txRes = syncRepository.createTransaction(savedTx)
+                if (txRes.isSuccess) {
                     transactionDao.markSynced(savedTx.id)
+                } else {
+                    allOk = false
+                    errMsg = txRes.exceptionOrNull()?.localizedMessage
                 }
                 items.forEach { item ->
                     if (!item.product.isUnlimitedStock && item.product.syncId.isNotBlank()) {
-                        if (syncRepository.decrementProductStock(item.product.syncId, item.quantity).isSuccess) {
+                        val stockRes = syncRepository.decrementProductStock(item.product.syncId, item.quantity)
+                        if (stockRes.isSuccess) {
                             productDao.markSynced(item.product.id)
+                        } else {
+                            allOk = false
+                            errMsg = stockRes.exceptionOrNull()?.localizedMessage
                         }
                     }
                 }
-                markSyncedNow()
+                refreshPendingBackupCount()
+                if (allOk && _pendingBackupCount.value == 0) {
+                    markSyncedNow()
+                } else if (!allOk) {
+                    _syncState.value = SyncState.OfflineOrError(errMsg ?: "Menunggu koneksi internet")
+                }
             }
         }
     }
@@ -1050,7 +1268,8 @@ class LakuKasirViewModel(
         minStockAlert: Double,
         supplierName: String,
         supplierPhone: String,
-        imageUri: String?
+        imageUri: String?,
+        desiredPosition1Based: Int? = null
     ) {
         if (id == 0L && !LicenseManager.isProActivated()) {
             val currentProductCount = allProducts.value.size
@@ -1069,6 +1288,7 @@ class LakuKasirViewModel(
                 ?: deterministicCafeSyncId(barcode)
                 ?: UUID.randomUUID().toString()
             val resolvedCreatedAt = existing?.createdAt ?: now
+            val resolvedDisplayOrder = existing?.displayOrder ?: ((productDao.getMinDisplayOrder() ?: 0) - 1)
 
             val product = Product(
                 id = id,
@@ -1087,7 +1307,8 @@ class LakuKasirViewModel(
                 createdAt = resolvedCreatedAt,
                 syncId = resolvedSyncId,
                 updatedAt = now,
-                isSynced = false
+                isSynced = false,
+                displayOrder = resolvedDisplayOrder
             )
             val finalId = if (id == 0L) {
                 productDao.insert(product)
@@ -1095,17 +1316,66 @@ class LakuKasirViewModel(
                 productDao.update(product)
                 id
             }
-            val savedProduct = product.copy(id = finalId)
+            if (desiredPosition1Based != null) {
+                applyProductPositionInternal(finalId, desiredPosition1Based)
+            }
+            val savedProduct = (productDao.getProductById(finalId) ?: product.copy(id = finalId))
             productToEdit.value = null
             _currentScreen.value = Screen.PRODUCTS
+            refreshPendingBackupCount()
 
             launch {
-                if (syncRepository.upsertProduct(savedProduct).isSuccess) {
+                if (!isNetworkAvailable()) {
+                    _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                    return@launch
+                }
+                val res = syncRepository.upsertProduct(savedProduct)
+                if (res.isSuccess) {
                     productDao.markSynced(savedProduct.id)
-                    markSyncedNow()
+                    refreshPendingBackupCount()
+                    if (_pendingBackupCount.value == 0) markSyncedNow()
+                } else {
+                    _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                 }
             }
         }
+    }
+
+    fun moveProductPosition(product: Product, visibleList: List<Product>, delta: Int) {
+        val visibleIdx = visibleList.indexOfFirst { it.id == product.id }
+        if (visibleIdx < 0) return
+        val targetVisibleIdx = visibleIdx + delta
+        if (targetVisibleIdx !in visibleList.indices) return
+        val neighbor = visibleList[targetVisibleIdx]
+
+        viewModelScope.launch {
+            val fullList = productDao.getAllProductsOnce().toMutableList()
+            val idxA = fullList.indexOfFirst { it.id == product.id }
+            val idxB = fullList.indexOfFirst { it.id == neighbor.id }
+            if (idxA < 0 || idxB < 0) return@launch
+            val itemA = fullList[idxA]
+            fullList[idxA] = fullList[idxB]
+            fullList[idxB] = itemA
+            val reindexed = fullList.mapIndexed { index, item ->
+                if (item.displayOrder != index) item.copy(displayOrder = index) else item
+            }
+            productDao.updateAll(reindexed)
+        }
+    }
+
+    private suspend fun applyProductPositionInternal(productId: Long, targetPosition1Based: Int) {
+        val fullList = productDao.getAllProductsOnce().toMutableList()
+        val currentIndex = fullList.indexOfFirst { it.id == productId }
+        if (currentIndex < 0 || fullList.size <= 1) return
+        val targetIndex = (targetPosition1Based - 1).coerceIn(0, fullList.lastIndex)
+        if (currentIndex != targetIndex) {
+            val item = fullList.removeAt(currentIndex)
+            fullList.add(targetIndex, item)
+        }
+        val reindexed = fullList.mapIndexed { index, prod ->
+            if (prod.displayOrder != index) prod.copy(displayOrder = index) else prod
+        }
+        productDao.updateAll(reindexed)
     }
 
     fun loadDemoSampleProducts(onCompleted: ((Int) -> Unit)? = null) {
@@ -1125,14 +1395,29 @@ class LakuKasirViewModel(
             onCompleted?.invoke(insertedCount)
 
             if (insertedProducts.isNotEmpty()) {
+                refreshPendingBackupCount()
                 launch {
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    var allOk = true
                     insertedProducts.forEach { prod ->
                         if (syncRepository.upsertProduct(prod).isSuccess) {
                             productDao.markSynced(prod.id)
+                        } else {
+                            allOk = false
                         }
                     }
-                    syncRepository.upsertStoreSettings(storeProfile.value, catalogSeeded = true)
-                    markSyncedNow()
+                    if (syncRepository.upsertStoreSettings(storeProfile.value, catalogSeeded = true).isFailure) {
+                        allOk = false
+                    }
+                    refreshPendingBackupCount()
+                    if (allOk && _pendingBackupCount.value == 0) {
+                        markSyncedNow()
+                    } else if (!allOk) {
+                        _syncState.value = SyncState.OfflineOrError("Sebagian data menunggu koneksi")
+                    }
                 }
             }
         }
@@ -1140,11 +1425,24 @@ class LakuKasirViewModel(
 
     fun deleteProduct(product: Product) {
         viewModelScope.launch {
+            if (product.syncId.isNotBlank()) {
+                prefsManager.addPendingDelete("product", product.syncId)
+            }
             productDao.delete(product)
+            refreshPendingBackupCount()
             if (product.syncId.isNotBlank()) {
                 launch {
-                    if (syncRepository.deleteProduct(product.syncId).isSuccess) {
-                        markSyncedNow()
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.deleteProduct(product.syncId)
+                    if (res.isSuccess) {
+                        prefsManager.removePendingDelete("product", product.syncId)
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                     }
                 }
             }
@@ -1157,12 +1455,21 @@ class LakuKasirViewModel(
         val now = System.currentTimeMillis()
         viewModelScope.launch {
             productDao.updateStock(product.id, newStock, now, isSynced = false)
+            refreshPendingBackupCount()
             val updatedProduct = product.copy(stock = newStock, updatedAt = now, isSynced = false)
             if (updatedProduct.syncId.isNotBlank()) {
                 launch {
-                    if (syncRepository.upsertProduct(updatedProduct).isSuccess) {
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.upsertProduct(updatedProduct)
+                    if (res.isSuccess) {
                         productDao.markSynced(updatedProduct.id)
-                        markSyncedNow()
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                     }
                 }
             }
@@ -1185,10 +1492,19 @@ class LakuKasirViewModel(
             )
             val id = expenseDao.insert(expense)
             val savedExpense = expense.copy(id = id)
+            refreshPendingBackupCount()
             launch {
-                if (syncRepository.upsertExpense(savedExpense).isSuccess) {
+                if (!isNetworkAvailable()) {
+                    _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                    return@launch
+                }
+                val res = syncRepository.upsertExpense(savedExpense)
+                if (res.isSuccess) {
                     expenseDao.markSynced(savedExpense.id)
-                    markSyncedNow()
+                    refreshPendingBackupCount()
+                    if (_pendingBackupCount.value == 0) markSyncedNow()
+                } else {
+                    _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                 }
             }
         }
@@ -1218,10 +1534,19 @@ class LakuKasirViewModel(
                 isSynced = false
             )
             expenseDao.update(expense)
+            refreshPendingBackupCount()
             launch {
-                if (syncRepository.upsertExpense(expense).isSuccess) {
+                if (!isNetworkAvailable()) {
+                    _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                    return@launch
+                }
+                val res = syncRepository.upsertExpense(expense)
+                if (res.isSuccess) {
                     expenseDao.markSynced(expense.id)
-                    markSyncedNow()
+                    refreshPendingBackupCount()
+                    if (_pendingBackupCount.value == 0) markSyncedNow()
+                } else {
+                    _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                 }
             }
         }
@@ -1229,11 +1554,24 @@ class LakuKasirViewModel(
 
     fun deleteExpense(expense: Expense) {
         viewModelScope.launch {
+            if (expense.syncId.isNotBlank()) {
+                prefsManager.addPendingDelete("expense", expense.syncId)
+            }
             expenseDao.delete(expense)
+            refreshPendingBackupCount()
             if (expense.syncId.isNotBlank()) {
                 launch {
-                    if (syncRepository.deleteExpense(expense.syncId).isSuccess) {
-                        markSyncedNow()
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.deleteExpense(expense.syncId)
+                    if (res.isSuccess) {
+                        prefsManager.removePendingDelete("expense", expense.syncId)
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                     }
                 }
             }
@@ -1248,11 +1586,20 @@ class LakuKasirViewModel(
             if (activeReceiptTransaction.value?.id == transaction.id) {
                 activeReceiptTransaction.value = transaction.copy(isPaid = true, updatedAt = now)
             }
+            refreshPendingBackupCount()
             if (transaction.syncId.isNotBlank()) {
                 launch {
-                    if (syncRepository.markTransactionPaid(transaction.syncId, true).isSuccess) {
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.markTransactionPaid(transaction.syncId, true)
+                    if (res.isSuccess) {
                         transactionDao.markSynced(transaction.id)
-                        markSyncedNow()
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                     }
                 }
             }
@@ -1261,16 +1608,29 @@ class LakuKasirViewModel(
 
     fun deleteTransaction(transaction: Transaction) {
         viewModelScope.launch {
+            if (transaction.syncId.isNotBlank()) {
+                prefsManager.addPendingDelete("tx", transaction.syncId)
+            }
             ImageUtils.deleteInternalImage(transaction.paymentProofUri)
             transactionDao.delete(transaction)
             if (activeReceiptTransaction.value?.id == transaction.id) {
                 activeReceiptTransaction.value = null
                 _currentScreen.value = Screen.HISTORY
             }
+            refreshPendingBackupCount()
             if (transaction.syncId.isNotBlank()) {
                 launch {
-                    if (syncRepository.deleteTransaction(transaction.syncId).isSuccess) {
-                        markSyncedNow()
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.deleteTransaction(transaction.syncId)
+                    if (res.isSuccess) {
+                        prefsManager.removePendingDelete("tx", transaction.syncId)
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
                     }
                 }
             }
@@ -1281,6 +1641,7 @@ class LakuKasirViewModel(
     fun updateStoreProfile(profile: StoreProfile) {
         val old = storeProfile.value
         prefsManager.saveStoreProfile(profile)
+        prefsManager.setPendingSettingsSync(true)
         // Sync active checkout defaults when tax/discount settings change
         if (old.ppnMode != profile.ppnMode || old.defaultPpnRate != profile.defaultPpnRate) {
             isPpnAuto.value = profile.ppnMode == "auto"
@@ -1291,8 +1652,18 @@ class LakuKasirViewModel(
             manualDiscount.value = formatDefaultDiscount(profile)
         }
         viewModelScope.launch {
-            if (syncRepository.upsertStoreSettings(profile, prefsManager.hasSeededCafeSamples()).isSuccess) {
-                markSyncedNow()
+            refreshPendingBackupCount()
+            if (!isNetworkAvailable()) {
+                _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                return@launch
+            }
+            val res = syncRepository.upsertStoreSettings(profile, prefsManager.hasSeededCafeSamples())
+            if (res.isSuccess) {
+                prefsManager.setPendingSettingsSync(false)
+                refreshPendingBackupCount()
+                if (_pendingBackupCount.value == 0) markSyncedNow()
+            } else {
+                _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
             }
         }
     }
@@ -1333,7 +1704,8 @@ class LakuKasirViewModel(
                         transactionDao = db.transactionDao(),
                         expenseDao = db.expenseDao(),
                         prefsManager = PreferencesManager(appContext),
-                        syncRepository = FirestoreSyncRepository(firestoreDb)
+                        syncRepository = FirestoreSyncRepository(firestoreDb),
+                        appContext = appContext
                     )
                 }
             }

@@ -11,10 +11,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ProductDao {
-    @Query("SELECT * FROM products ORDER BY id DESC")
+    @Query("SELECT * FROM products ORDER BY displayOrder ASC, id DESC")
     fun getAllProducts(): Flow<List<Product>>
 
-    @Query("SELECT * FROM products ORDER BY id DESC")
+    @Query("SELECT * FROM products ORDER BY displayOrder ASC, id DESC")
     suspend fun getAllProductsOnce(): List<Product>
 
     @Query("SELECT * FROM products WHERE id = :id")
@@ -34,6 +34,12 @@ interface ProductDao {
 
     @Update
     suspend fun update(product: Product)
+
+    @Update
+    suspend fun updateAll(products: List<Product>)
+
+    @Query("SELECT MIN(displayOrder) FROM products")
+    suspend fun getMinDisplayOrder(): Int?
 
     @Delete
     suspend fun delete(product: Product)

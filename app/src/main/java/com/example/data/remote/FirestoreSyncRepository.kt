@@ -19,13 +19,17 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.snapshots
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.util.UUID
 
 sealed class SyncState {
@@ -155,6 +159,14 @@ class FirestoreSyncRepository(
     private fun sanitizeSyncId(raw: String?): String {
         val cleaned = raw?.trim()?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_") ?: ""
         return cleaned.takeIf { it.isNotBlank() }?.take(128) ?: UUID.randomUUID().toString()
+    }
+
+    private suspend fun <T> Task<T>.awaitWithTimeout(timeoutMs: Long = 10_000L): T {
+        return try {
+            withTimeout(timeoutMs) { await() }
+        } catch (timeout: TimeoutCancellationException) {
+            throw IOException("Waktu koneksi cloud habis, data disimpan lokal untuk backup otomatis.", timeout)
+        }
     }
 
     fun observeStoreSettings(expectedUid: String): Flow<CloudSnapshotResult<CloudStoreSettings>?> = flow {
@@ -320,7 +332,7 @@ class FirestoreSyncRepository(
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("settings").document("store")
             docPath = docRef.path
-            val snap = docRef.get().await()
+            val snap = docRef.get().awaitWithTimeout()
             val obj = if (snap.exists()) {
                 snap.toObject(CloudStoreSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else {
@@ -383,15 +395,15 @@ class FirestoreSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            val existing = docRef.get().await()
+            val existing = docRef.get().awaitWithTimeout()
             if (existing.exists()) {
-                docRef.update(updatePayload).await()
+                docRef.update(updatePayload).awaitWithTimeout()
             } else {
                 val createPayload = updatePayload.toMutableMap().apply {
                     put("userId", uid)
                     put("createdAt", FieldValue.serverTimestamp())
                 }
-                docRef.set(createPayload).await()
+                docRef.set(createPayload).awaitWithTimeout()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -430,9 +442,9 @@ class FirestoreSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            val existing = docRef.get().await()
+            val existing = docRef.get().awaitWithTimeout()
             if (existing.exists()) {
-                docRef.update(updatePayload).await()
+                docRef.update(updatePayload).awaitWithTimeout()
             } else {
                 val createPayload = updatePayload.toMutableMap().apply {
                     put("userId", uid)
@@ -440,7 +452,7 @@ class FirestoreSyncRepository(
                     put("clientCreatedAt", product.createdAt.coerceAtLeast(0L))
                     put("createdAt", FieldValue.serverTimestamp())
                 }
-                docRef.set(createPayload).await()
+                docRef.set(createPayload).awaitWithTimeout()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -475,7 +487,7 @@ class FirestoreSyncRepository(
                     }
                 }
                 null
-            }.await()
+            }.awaitWithTimeout()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -492,7 +504,7 @@ class FirestoreSyncRepository(
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("products").document(safeId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWithTimeout()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -525,7 +537,7 @@ class FirestoreSyncRepository(
 
             val docRef = db.collection("users").document(uid).collection("transactions").document(syncId)
             docPath = docRef.path
-            val existing = docRef.get().await()
+            val existing = docRef.get().awaitWithTimeout()
             if (existing.exists()) {
                 // Only 'paid' can be updated safely per firestore.rules
                 docRef.update(
@@ -533,7 +545,7 @@ class FirestoreSyncRepository(
                         "paid" to transaction.isPaid,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                ).awaitWithTimeout()
             } else {
                 val payload = mapOf<String, Any>(
                     "userId" to uid,
@@ -556,7 +568,7 @@ class FirestoreSyncRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.set(payload).await()
+                docRef.set(payload).awaitWithTimeout()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -579,7 +591,7 @@ class FirestoreSyncRepository(
                     "paid" to isPaid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            ).awaitWithTimeout()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -596,7 +608,7 @@ class FirestoreSyncRepository(
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("transactions").document(safeId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWithTimeout()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -623,16 +635,16 @@ class FirestoreSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            val existing = docRef.get().await()
+            val existing = docRef.get().awaitWithTimeout()
             if (existing.exists()) {
-                docRef.update(updatePayload).await()
+                docRef.update(updatePayload).awaitWithTimeout()
             } else {
                 val createPayload = updatePayload.toMutableMap().apply {
                     put("userId", uid)
                     put("syncId", syncId)
                     put("createdAt", FieldValue.serverTimestamp())
                 }
-                docRef.set(createPayload).await()
+                docRef.set(createPayload).awaitWithTimeout()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -650,7 +662,7 @@ class FirestoreSyncRepository(
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("expenses").document(safeId)
             docPath = docRef.path
-            docRef.delete().await()
+            docRef.delete().awaitWithTimeout()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -188,12 +188,20 @@ class MainActivity : ComponentActivity() {
                                             onOpenCheckout = { viewModel.navigateTo(Screen.CHECKOUT) }
                                         )
                                     } else {
+                                        val allProductsList by viewModel.allProducts.collectAsStateWithLifecycle()
+                                        val totalEditCount = (allProductsList.size + if (productToEdit == null) 1 else 0).coerceAtLeast(1)
+                                        val currentEditPos = remember(productToEdit, allProductsList) {
+                                            if (productToEdit == null) 1
+                                            else (allProductsList.indexOfFirst { it.id == productToEdit?.id } + 1).coerceAtLeast(1)
+                                        }
                                         AddEditProductScreen(
                                             productToEdit = productToEdit,
                                             lang = storeProfile.language,
                                             customCategories = customCategories,
                                             customUnits = customUnits,
                                             showSupplierSection = storeProfile.showSupplierSectionInProductForm,
+                                            initialPosition1Based = currentEditPos,
+                                            totalProductsCount = totalEditCount,
                                             onAddCustomCategory = { name -> viewModel.addCustomCategory(name) },
                                             onAddCustomUnit = { name -> viewModel.addCustomUnit(name) },
                                             onToggleSupplierSection = { visible -> viewModel.setShowSupplierSection(visible) },
@@ -201,7 +209,7 @@ class MainActivity : ComponentActivity() {
                                             onCurrencyChanged = { newCurrency ->
                                                 viewModel.setCurrency(newCurrency)
                                             },
-                                            onSave = { id, name, category, unit, barcode, costPrice, sellingPrice, stock, isUnlimited, minAlert, supplierName, supplierPhone, imageUri ->
+                                            onSave = { id, name, category, unit, barcode, costPrice, sellingPrice, stock, isUnlimited, minAlert, supplierName, supplierPhone, imageUri, desiredPosition1Based ->
                                                 viewModel.saveProduct(
                                                     id = id,
                                                     name = name,
@@ -215,7 +223,8 @@ class MainActivity : ComponentActivity() {
                                                     minStockAlert = minAlert,
                                                     supplierName = supplierName,
                                                     supplierPhone = supplierPhone,
-                                                    imageUri = imageUri
+                                                    imageUri = imageUri,
+                                                    desiredPosition1Based = desiredPosition1Based
                                                 )
                                             }
                                         )

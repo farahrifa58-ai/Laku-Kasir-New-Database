@@ -1,15 +1,18 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,12 +22,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -38,13 +43,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.rounded.Add
 import com.example.ui.components.BarcodeScannerDialog
 import androidx.compose.material3.AlertDialog
@@ -52,6 +62,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -63,8 +74,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -73,17 +87,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +115,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.Categories
@@ -101,8 +126,13 @@ import com.example.ui.components.CurrencySelectionDialog
 import com.example.ui.theme.EmeraldGreenDark
 import com.example.ui.theme.EmeraldGreenPrimary
 import com.example.util.FormatUtils
+import com.example.util.ImageUtils
 import com.example.util.LakuStrings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -112,6 +142,8 @@ fun AddEditProductScreen(
     customCategories: List<String> = emptyList(),
     customUnits: List<String> = emptyList(),
     showSupplierSection: Boolean = true,
+    initialPosition1Based: Int = 1,
+    totalProductsCount: Int = 1,
     onAddCustomCategory: (String) -> String = { it.trim() },
     onAddCustomUnit: (String) -> String = { it.trim() },
     onToggleSupplierSection: ((Boolean) -> Unit)? = null,
@@ -130,7 +162,8 @@ fun AddEditProductScreen(
         minStockAlert: Double,
         supplierName: String,
         supplierPhone: String,
-        imageUri: String?
+        imageUri: String?,
+        desiredPosition1Based: Int?
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -167,6 +200,17 @@ fun AddEditProductScreen(
     var showCurrencyDialog by remember { mutableStateOf(false) }
     var showBarcodeScanner by remember { mutableStateOf(false) }
     var localShowSupplierSection by remember(showSupplierSection) { mutableStateOf(showSupplierSection) }
+    val maxPos = totalProductsCount.coerceAtLeast(1)
+    var position1Based by remember(productToEdit, initialPosition1Based, maxPos) {
+        mutableStateOf(initialPosition1Based.coerceIn(1, maxPos))
+    }
+    var hasEditedPosition by remember(productToEdit) { mutableStateOf(false) }
+
+    val coroutineScope = rememberCoroutineScope()
+    var lastPickedSourceUri by remember { mutableStateOf<Uri?>(null) }
+    var repositionBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isLoadingPhotoForReposition by remember { mutableStateOf(false) }
+    var isSavingCroppedPhoto by remember { mutableStateOf(false) }
 
     val availableCategories = remember(customCategories, category) {
         Categories.mergeWithCustomCategories(customCategories, category)
@@ -179,9 +223,45 @@ fun AddEditProductScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val permanentPath = com.example.util.ImageUtils.saveImageToInternalStorage(context, uri, "prod")
-            if (permanentPath != null) {
-                imageUri = permanentPath
+            lastPickedSourceUri = uri
+            isLoadingPhotoForReposition = true
+            coroutineScope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    ImageUtils.loadOrientedBitmap(context, uri)
+                }
+                isLoadingPhotoForReposition = false
+                if (loaded != null) {
+                    repositionBitmap = loaded
+                } else {
+                    val fallbackPath = withContext(Dispatchers.IO) {
+                        ImageUtils.saveImageToInternalStorage(context, uri, "prod")
+                    }
+                    if (fallbackPath != null) {
+                        imageUri = fallbackPath
+                    }
+                }
+            }
+        }
+    }
+
+    val openRepositionForCurrentPhoto: () -> Unit = {
+        val sourceUri = lastPickedSourceUri
+        val currentPath = imageUri
+        if (!isLoadingPhotoForReposition && (sourceUri != null || !currentPath.isNullOrBlank())) {
+            isLoadingPhotoForReposition = true
+            coroutineScope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    if (sourceUri != null) {
+                        ImageUtils.loadOrientedBitmap(context, sourceUri)
+                            ?: ImageUtils.loadBitmap(context, currentPath)
+                    } else {
+                        ImageUtils.loadBitmap(context, currentPath)
+                    }
+                }
+                isLoadingPhotoForReposition = false
+                if (loaded != null) {
+                    repositionBitmap = loaded
+                }
             }
         }
     }
@@ -208,7 +288,8 @@ fun AddEditProductScreen(
                 minAlert,
                 supplierName,
                 supplierPhone,
-                imageUri
+                imageUri,
+                if (hasEditedPosition) position1Based else null
             )
         }
     }
@@ -275,73 +356,204 @@ fun AddEditProductScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Upload Foto Produk Section
+            val resolvedImage = remember(imageUri) {
+                ImageUtils.resolveImageModel(imageUri)
+            }
             Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val resolvedImage = remember(imageUri) {
-                        com.example.util.ImageUtils.resolveImageModel(imageUri)
-                    }
-                    if (resolvedImage != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(resolvedImage)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = LakuStrings.get("upload_product_photo", lang),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Surface(
+                if (resolvedImage != null) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp),
-                            shape = CircleShape,
-                            color = EmeraldGreenPrimary
+                                .fillMaxWidth()
+                                .aspectRatio(ImageUtils.PRODUCT_CARD_ASPECT_RATIO)
+                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                .clickable { openRepositionForCurrentPhoto() }
+                                .testTag("product_photo_preview_box"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AddPhotoAlternate,
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(resolvedImage)
+                                    .crossfade(true)
+                                    .build(),
                                 contentDescription = LakuStrings.get("upload_product_photo", lang),
-                                tint = Color.White,
-                                modifier = Modifier.padding(8.dp).size(20.dp)
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color.Black.copy(alpha = 0.62f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.OpenWith,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = LakuStrings.get("drag_photo_badge", lang),
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (isLoadingPhotoForReposition) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.35f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 3.dp
+                                    )
+                                }
+                            }
                         }
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AddPhotoAlternate,
-                                contentDescription = LakuStrings.get("upload_product_photo", lang),
-                                tint = EmeraldGreenPrimary,
-                                modifier = Modifier.size(48.dp)
+                            OutlinedButton(
+                                onClick = openRepositionForCurrentPhoto,
+                                enabled = !isLoadingPhotoForReposition,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("adjust_photo_position_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OpenWith,
+                                    contentDescription = null,
+                                    tint = EmeraldGreenPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = LakuStrings.get("reposition_photo_btn", lang),
+                                    color = EmeraldGreenDark,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isLoadingPhotoForReposition,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("change_product_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = LakuStrings.get("change_photo_btn", lang),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    imageUri = null
+                                    lastPickedSourceUri = null
+                                },
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .testTag("remove_product_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = LakuStrings.get("delete", lang),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clickable(enabled = !isLoadingPhotoForReposition) {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("upload_product_photo_card"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isLoadingPhotoForReposition) {
+                            CircularProgressIndicator(
+                                color = EmeraldGreenPrimary,
+                                modifier = Modifier.size(32.dp),
+                                strokeWidth = 3.dp
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = LakuStrings.get("upload_product_photo", lang),
-                                fontWeight = FontWeight.SemiBold,
-                                color = EmeraldGreenDark,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = LakuStrings.get("tap_choose_gallery", lang),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = LakuStrings.get("upload_product_photo", lang),
+                                    tint = EmeraldGreenPrimary,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = LakuStrings.get("upload_product_photo", lang),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldGreenDark,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = LakuStrings.get("tap_choose_gallery", lang),
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -1069,6 +1281,100 @@ fun AddEditProductScreen(
                 }
             }
 
+            if (maxPos > 1) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = LakuStrings.get("product_position_label", lang),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = EmeraldGreenDark
+                            )
+                            Text(
+                                text = LakuStrings.get("product_position_desc", lang),
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (position1Based > 1) {
+                                        position1Based -= 1
+                                        hasEditedPosition = true
+                                    }
+                                },
+                                enabled = position1Based > 1,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (position1Based > 1) EmeraldGreenPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("edit_product_position_minus")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Remove,
+                                        contentDescription = LakuStrings.get("move_earlier", lang),
+                                        tint = if (position1Based > 1) EmeraldGreenDark else MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "#$position1Based ${LakuStrings.get("position_of_total", lang)} $maxPos",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = EmeraldGreenDark
+                            )
+
+                            Surface(
+                                onClick = {
+                                    if (position1Based < maxPos) {
+                                        position1Based += 1
+                                        hasEditedPosition = true
+                                    }
+                                },
+                                enabled = position1Based < maxPos,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (position1Based < maxPos) EmeraldGreenPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("edit_product_position_plus")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = LakuStrings.get("move_later", lang),
+                                        tint = if (position1Based < maxPos) EmeraldGreenDark else MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (errorMessage != null) {
                 Text(
                     text = errorMessage!!,
@@ -1179,6 +1485,39 @@ fun AddEditProductScreen(
             }
         )
     }
+
+    repositionBitmap?.let { activeBitmap ->
+        ProductPhotoRepositionDialog(
+            bitmap = activeBitmap,
+            lang = lang,
+            isSaving = isSavingCroppedPhoto,
+            onDismiss = {
+                if (!isSavingCroppedPhoto) {
+                    repositionBitmap = null
+                }
+            },
+            onConfirmCrop = { cropBox ->
+                if (!isSavingCroppedPhoto) {
+                    isSavingCroppedPhoto = true
+                    coroutineScope.launch {
+                        val savedPath = withContext(Dispatchers.IO) {
+                            ImageUtils.saveCroppedBitmapToInternalStorage(
+                                context = context,
+                                sourceBitmap = activeBitmap,
+                                cropBox = cropBox,
+                                filenamePrefix = "prod"
+                            )
+                        }
+                        isSavingCroppedPhoto = false
+                        if (savedPath != null) {
+                            imageUri = savedPath
+                            repositionBitmap = null
+                        }
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1255,4 +1594,324 @@ private fun CustomOptionInputDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ProductPhotoRepositionDialog(
+    bitmap: Bitmap,
+    lang: String,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmCrop: (com.example.util.CropBox) -> Unit
+) {
+    var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
+    var offsetX by remember(bitmap) { mutableFloatStateOf(0f) }
+    var offsetY by remember(bitmap) { mutableFloatStateOf(0f) }
+    var viewportWidthPx by remember(bitmap) { mutableFloatStateOf(0f) }
+    var viewportHeightPx by remember(bitmap) { mutableFloatStateOf(0f) }
+    val currentZoom by rememberUpdatedState(zoom)
+    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val density = LocalDensity.current
+
+    fun applyZoomAndClamp(newZoomRaw: Float) {
+        val clampedZoom = newZoomRaw.coerceIn(1f, 3f)
+        val (maxX, maxY) = ImageUtils.computeMaxOffsets(
+            bitmapWidth = bitmap.width,
+            bitmapHeight = bitmap.height,
+            viewportWidth = viewportWidthPx,
+            viewportHeight = viewportHeightPx,
+            zoom = clampedZoom
+        )
+        zoom = clampedZoom
+        offsetX = offsetX.coerceIn(-maxX, maxX)
+        offsetY = offsetY.coerceIn(-maxY, maxY)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = LakuStrings.get("reposition_photo_title", lang),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        enabled = !isSaving,
+                        modifier = Modifier.testTag("reposition_photo_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = LakuStrings.get("cancel", lang)
+                        )
+                    }
+                }
+
+                Text(
+                    text = LakuStrings.get("reposition_photo_hint", lang),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(ImageUtils.PRODUCT_CARD_ASPECT_RATIO)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF101412))
+                        .border(2.dp, EmeraldGreenPrimary, RoundedCornerShape(14.dp))
+                        .pointerInput(bitmap, viewportWidthPx, viewportHeightPx) {
+                            detectTransformGestures { _, pan, zoomChange, _ ->
+                                if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@detectTransformGestures
+                                val nextZoom = (currentZoom * zoomChange).coerceIn(1f, 3f)
+                                val (maxX, maxY) = ImageUtils.computeMaxOffsets(
+                                    bitmapWidth = bitmap.width,
+                                    bitmapHeight = bitmap.height,
+                                    viewportWidth = viewportWidthPx,
+                                    viewportHeight = viewportHeightPx,
+                                    zoom = nextZoom
+                                )
+                                zoom = nextZoom
+                                offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
+                                offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
+                            }
+                        }
+                        .testTag("photo_reposition_viewport")
+                ) {
+                    val vpW = constraints.maxWidth.toFloat()
+                    val vpH = constraints.maxHeight.toFloat()
+                    SideEffect {
+                        viewportWidthPx = vpW
+                        viewportHeightPx = vpH
+                    }
+                    val baseScale = maxOf(
+                        vpW / bitmap.width.toFloat().coerceAtLeast(1f),
+                        vpH / bitmap.height.toFloat().coerceAtLeast(1f)
+                    )
+                    val baseWidthDp = with(density) { (bitmap.width * baseScale).toDp() }
+                    val baseHeightDp = with(density) { (bitmap.height * baseScale).toDp() }
+
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = LakuStrings.get("reposition_photo_title", lang),
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .requiredSize(baseWidthDp, baseHeightDp)
+                            .graphicsLayer {
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = offsetX
+                                translationY = offsetY
+                            }
+                    )
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val lineColor = Color.White.copy(alpha = 0.25f)
+                        val stroke = 1.dp.toPx()
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(size.width / 3f, 0f),
+                            end = Offset(size.width / 3f, size.height),
+                            strokeWidth = stroke
+                        )
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(size.width * 2f / 3f, 0f),
+                            end = Offset(size.width * 2f / 3f, size.height),
+                            strokeWidth = stroke
+                        )
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(0f, size.height / 3f),
+                            end = Offset(size.width, size.height / 3f),
+                            strokeWidth = stroke
+                        )
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(0f, size.height * 2f / 3f),
+                            end = Offset(size.width, size.height * 2f / 3f),
+                            strokeWidth = stroke
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenWith,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = LakuStrings.get("drag_photo_badge", lang),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                // Zoom controls & Reset
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { applyZoomAndClamp(zoom - 0.25f) },
+                        enabled = !isSaving && zoom > 1.01f,
+                        modifier = Modifier.testTag("photo_zoom_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = "Zoom out"
+                        )
+                    }
+
+                    Slider(
+                        value = zoom,
+                        onValueChange = { applyZoomAndClamp(it) },
+                        valueRange = 1f..3f,
+                        enabled = !isSaving,
+                        colors = SliderDefaults.colors(
+                            thumbColor = EmeraldGreenPrimary,
+                            activeTrackColor = EmeraldGreenPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("photo_zoom_slider")
+                    )
+
+                    IconButton(
+                        onClick = { applyZoomAndClamp(zoom + 0.25f) },
+                        enabled = !isSaving && zoom < 2.99f,
+                        modifier = Modifier.testTag("photo_zoom_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Zoom in"
+                        )
+                    }
+
+                    TextButton(
+                        onClick = {
+                            zoom = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                        },
+                        enabled = !isSaving,
+                        modifier = Modifier.testTag("photo_reposition_reset_button")
+                    ) {
+                        Text(
+                            text = LakuStrings.get("reset_photo_position", lang),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldGreenPrimary
+                        )
+                    }
+                }
+
+                // Action Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("photo_reposition_cancel_button")
+                    ) {
+                        Text(
+                            text = LakuStrings.get("cancel", lang),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val cropBox = ImageUtils.computeCropBox(
+                                bitmapWidth = bitmap.width,
+                                bitmapHeight = bitmap.height,
+                                viewportWidth = viewportWidthPx,
+                                viewportHeight = viewportHeightPx,
+                                zoom = zoom,
+                                offsetX = offsetX,
+                                offsetY = offsetY
+                            )
+                            onConfirmCrop(cropBox)
+                        },
+                        enabled = !isSaving && viewportWidthPx > 0f && viewportHeightPx > 0f,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .heightIn(min = 48.dp)
+                            .testTag("photo_reposition_confirm_button")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = LakuStrings.get("apply_photo_position", lang),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

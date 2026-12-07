@@ -3,14 +3,26 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.R
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import kotlin.math.roundToInt
+
+data class CropBox(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int
+)
 
 object ImageUtils {
+
+    const val PRODUCT_CARD_ASPECT_RATIO = 2.15f
 
     /**
      * Resolves a stored image reference (internal file path, content URI string, or bundled
@@ -49,6 +61,182 @@ object ImageUtils {
                 tempFile
             )
             uri to tempFile
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun computeMaxOffsets(
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        zoom: Float
+    ): Pair<Float, Float> {
+        if (bitmapWidth <= 0 || bitmapHeight <= 0 || viewportWidth <= 0f || viewportHeight <= 0f) {
+            return 0f to 0f
+        }
+        val safeZoom = zoom.coerceAtLeast(1f)
+        val baseScale = maxOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
+        val effectiveScale = baseScale * safeZoom
+        val renderedW = bitmapWidth.toFloat() * effectiveScale
+        val renderedH = bitmapHeight.toFloat() * effectiveScale
+        val maxX = maxOf(0f, (renderedW - viewportWidth) / 2f)
+        val maxY = maxOf(0f, (renderedH - viewportHeight) / 2f)
+        return maxX to maxY
+    }
+
+    fun computeCropBox(
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        zoom: Float,
+        offsetX: Float,
+        offsetY: Float
+    ): CropBox {
+        if (bitmapWidth <= 1 || bitmapHeight <= 1 || viewportWidth <= 0f || viewportHeight <= 0f) {
+            return CropBox(0, 0, maxOf(1, bitmapWidth), maxOf(1, bitmapHeight))
+        }
+        val safeZoom = zoom.coerceAtLeast(1f)
+        val baseScale = maxOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
+        val effectiveScale = baseScale * safeZoom
+        val (maxX, maxY) = computeMaxOffsets(bitmapWidth, bitmapHeight, viewportWidth, viewportHeight, safeZoom)
+        val clampedX = offsetX.coerceIn(-maxX, maxX)
+        val clampedY = offsetY.coerceIn(-maxY, maxY)
+
+        val centerX = bitmapWidth / 2f - clampedX / effectiveScale
+        val centerY = bitmapHeight / 2f - clampedY / effectiveScale
+        val cropW = (viewportWidth / effectiveScale).coerceIn(1f, bitmapWidth.toFloat())
+        val cropH = (viewportHeight / effectiveScale).coerceIn(1f, bitmapHeight.toFloat())
+
+        val widthPx = cropW.roundToInt().coerceIn(1, bitmapWidth)
+        val heightPx = cropH.roundToInt().coerceIn(1, bitmapHeight)
+        val leftPx = (centerX - widthPx / 2f).roundToInt().coerceIn(0, bitmapWidth - widthPx)
+        val topPx = (centerY - heightPx / 2f).roundToInt().coerceIn(0, bitmapHeight - heightPx)
+
+        return CropBox(left = leftPx, top = topPx, width = widthPx, height = heightPx)
+    }
+
+    /**
+     * Loads a Bitmap from a Uri with EXIF orientation applied and safe downsampling.
+     */
+    fun loadOrientedBitmap(
+        context: Context,
+        sourceUri: Uri,
+        maxDimension: Int = 1800
+    ): Bitmap? {
+        return try {
+            val orientation = context.contentResolver.openInputStream(sourceUri)?.use { exifStream ->
+                ExifInterface(exifStream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            var inSample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / inSample > maxDimension * 2) {
+                inSample *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
+            val decoded = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                }
+            }
+
+            val oriented = if (!matrix.isIdentity) {
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            if (oriented.width > maxDimension || oriented.height > maxDimension) {
+                val ratio = minOf(maxDimension.toFloat() / oriented.width, maxDimension.toFloat() / oriented.height)
+                Bitmap.createScaledBitmap(
+                    oriented,
+                    maxOf(1, (oriented.width * ratio).roundToInt()),
+                    maxOf(1, (oriented.height * ratio).roundToInt()),
+                    true
+                ).also {
+                    if (it !== oriented) oriented.recycle()
+                }
+            } else {
+                oriented
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    /**
+     * Crops a bitmap to the user's selected framing box and saves it into app's internal storage.
+     */
+    fun saveCroppedBitmapToInternalStorage(
+        context: Context,
+        sourceBitmap: Bitmap,
+        cropBox: CropBox,
+        filenamePrefix: String = "prod",
+        maxOutputWidth: Int = 1000,
+        quality: Int = 88
+    ): String? {
+        return try {
+            val imagesDir = File(context.filesDir, "app_images").apply { mkdirs() }
+            val destFile = File(imagesDir, "${filenamePrefix}_${System.currentTimeMillis()}.jpg")
+
+            val safeLeft = cropBox.left.coerceIn(0, (sourceBitmap.width - 1).coerceAtLeast(0))
+            val safeTop = cropBox.top.coerceIn(0, (sourceBitmap.height - 1).coerceAtLeast(0))
+            val safeW = cropBox.width.coerceIn(1, sourceBitmap.width - safeLeft)
+            val safeH = cropBox.height.coerceIn(1, sourceBitmap.height - safeTop)
+
+            val cropped = Bitmap.createBitmap(sourceBitmap, safeLeft, safeTop, safeW, safeH)
+            val finalBitmap = if (cropped.width > maxOutputWidth) {
+                val scale = maxOutputWidth.toFloat() / cropped.width.toFloat()
+                Bitmap.createScaledBitmap(
+                    cropped,
+                    maxOutputWidth,
+                    maxOf(1, (cropped.height * scale).roundToInt()),
+                    true
+                ).also {
+                    if (it !== cropped) cropped.recycle()
+                }
+            } else {
+                cropped
+            }
+
+            FileOutputStream(destFile).use { fos ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), fos)
+                fos.flush()
+            }
+            if (finalBitmap !== sourceBitmap) {
+                finalBitmap.recycle()
+            }
+            destFile.absolutePath
         } catch (e: Exception) {
             e.printStackTrace()
             null
@@ -136,10 +324,12 @@ object ImageUtils {
                     BitmapFactory.decodeFile(file.absolutePath)
                 } else {
                     val uri = Uri.parse(pathOrUri)
-                    val stream = context.contentResolver.openInputStream(uri)
-                    val bmp = BitmapFactory.decodeStream(stream)
-                    stream?.close()
-                    bmp
+                    loadOrientedBitmap(context, uri) ?: run {
+                        val stream = context.contentResolver.openInputStream(uri)
+                        val bmp = BitmapFactory.decodeStream(stream)
+                        stream?.close()
+                        bmp
+                    }
                 }
             }
         } catch (e: Exception) {

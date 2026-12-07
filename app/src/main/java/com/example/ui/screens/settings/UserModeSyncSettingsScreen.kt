@@ -88,6 +88,7 @@ fun UserModeSyncSettingsScreen(
 
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val lastSyncTs by viewModel.lastCloudSyncTimestamp.collectAsStateWithLifecycle()
+    val pendingCount by viewModel.pendingBackupCount.collectAsStateWithLifecycle()
     val connectedEmail = viewModel.connectedEmail
 
     val isOwnerMode = storeProfile.userMode != "kasir"
@@ -193,13 +194,25 @@ fun UserModeSyncSettingsScreen(
                         EmeraldGreenPrimary,
                         Icons.Default.CloudSync
                     )
-                    is SyncState.Synced -> Triple(
-                        LakuStrings.get("sync_status_synced", lang),
-                        EmeraldGreenDark,
-                        Icons.Default.CloudDone
-                    )
+                    is SyncState.Synced -> if (pendingCount > 0) {
+                        Triple(
+                            "${LakuStrings.get("auto_cloud_pending_prefix", lang)} $pendingCount",
+                            Color(0xFFD97706),
+                            Icons.Default.CloudSync
+                        )
+                    } else {
+                        Triple(
+                            LakuStrings.get("sync_status_synced", lang),
+                            EmeraldGreenDark,
+                            Icons.Default.CloudDone
+                        )
+                    }
                     is SyncState.OfflineOrError -> Triple(
-                        LakuStrings.get("sync_status_offline", lang),
+                        if (pendingCount > 0) {
+                            "${LakuStrings.get("sync_status_offline", lang)} ($pendingCount)"
+                        } else {
+                            LakuStrings.get("sync_status_offline", lang)
+                        },
                         Color(0xFFD97706),
                         Icons.Default.CloudOff
                     )
@@ -256,8 +269,9 @@ fun UserModeSyncSettingsScreen(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.triggerManualSync {
-                                Toast.makeText(context, LakuStrings.get("sync_now_success", lang), Toast.LENGTH_SHORT).show()
+                            viewModel.triggerManualSync { success ->
+                                val msgKey = if (success) "sync_now_success" else "sync_now_offline_queued"
+                                Toast.makeText(context, LakuStrings.get(msgKey, lang), Toast.LENGTH_SHORT).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(

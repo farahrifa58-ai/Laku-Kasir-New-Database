@@ -28,12 +28,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.StoreProfile
+import com.example.data.remote.SyncState
 import com.example.ui.LakuKasirViewModel
+import com.example.ui.theme.EmeraldGreenDark
+import com.example.ui.theme.EmeraldGreenPrimary
 import com.example.ui.theme.PrimaryGreen
 import com.example.util.BackupRestoreHelper
 import com.example.util.FormatUtils
@@ -234,8 +238,12 @@ fun BackupRestoreSettingsScreen(
     val allProducts by viewModel.allProducts.collectAsStateWithLifecycle()
     val allTransactions by viewModel.allTransactions.collectAsStateWithLifecycle()
     val allExpenses by viewModel.allExpenses.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val lastCloudSyncTs by viewModel.lastCloudSyncTimestamp.collectAsStateWithLifecycle()
+    val pendingBackupCount by viewModel.pendingBackupCount.collectAsStateWithLifecycle()
 
     var isBusy by remember { mutableStateOf(false) }
+    var showCloudBackupInfoDialog by remember { mutableStateOf(false) }
 
     val restoreFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -252,6 +260,7 @@ fun BackupRestoreSettingsScreen(
                     },
                     onSuccess = { prodCount, txCount ->
                         isBusy = false
+                        viewModel.triggerManualSync()
                         Toast.makeText(
                             context,
                             "${LakuStrings.get("restore_success_prefix", lang)} $prodCount ${LakuStrings.get("nav_products", lang)} & $txCount ${LakuStrings.get("transactions_suffix", lang)}!",
@@ -283,6 +292,156 @@ fun BackupRestoreSettingsScreen(
             lang = lang,
             onBack = onBack
         )
+
+        // Auto Cloud Backup Status Card
+        val isOnlineSynced = syncState is SyncState.Synced && pendingBackupCount == 0
+        val cloudStatusColor = when {
+            syncState is SyncState.Syncing -> EmeraldGreenPrimary
+            isOnlineSynced -> EmeraldGreenDark
+            pendingBackupCount > 0 || syncState is SyncState.OfflineOrError -> Color(0xFFD97706)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        val cloudStatusText = when {
+            syncState is SyncState.Syncing -> LakuStrings.get("sync_status_syncing", lang)
+            pendingBackupCount > 0 -> "${LakuStrings.get("auto_cloud_pending_prefix", lang)} $pendingBackupCount ${LakuStrings.get("auto_cloud_pending_suffix", lang)}"
+            isOnlineSynced -> LakuStrings.get("auto_cloud_all_backed_up", lang)
+            syncState is SyncState.OfflineOrError -> LakuStrings.get("sync_status_offline", lang)
+            else -> LakuStrings.get("sync_status_idle", lang)
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.3f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EmeraldGreenPrimary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (syncState is SyncState.OfflineOrError && pendingBackupCount > 0) Icons.Default.CloudOff else Icons.Default.CloudDone,
+                            contentDescription = null,
+                            tint = EmeraldGreenPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = LakuStrings.get("auto_cloud_backup_title", lang),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (viewModel.connectedEmail.isNotBlank()) {
+                            Text(
+                                text = viewModel.connectedEmail,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showCloudBackupInfoDialog = true },
+                        modifier = Modifier.testTag("backup_cloud_info_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = LakuStrings.get("auto_cloud_backup_title", lang),
+                            tint = EmeraldGreenPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = cloudStatusColor.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (syncState is SyncState.Syncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = EmeraldGreenPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isOnlineSynced) Icons.Default.CheckCircle else Icons.Default.CloudSync,
+                                contentDescription = null,
+                                tint = cloudStatusColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = cloudStatusText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = cloudStatusColor
+                            )
+                            Text(
+                                text = "${LakuStrings.get("last_sync_label", lang)} " + if (lastCloudSyncTs > 0L) {
+                                    FormatUtils.formatDateTime(lastCloudSyncTs, lang)
+                                } else {
+                                    LakuStrings.get("never_synced", lang)
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        viewModel.triggerManualSync { success ->
+                            val msgKey = if (success) "sync_now_success" else "sync_now_offline_queued"
+                            Toast.makeText(context, LakuStrings.get(msgKey, lang), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = !isBusy && syncState !is SyncState.Syncing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("backup_cloud_sync_now_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = LakuStrings.get("sync_now_btn", lang),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         // Data Summary Card
         Card(
@@ -484,6 +643,47 @@ fun BackupRestoreSettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (showCloudBackupInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloudBackupInfoDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CloudDone,
+                    contentDescription = null,
+                    tint = EmeraldGreenPrimary,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = LakuStrings.get("auto_cloud_backup_title", lang),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Text(
+                    text = LakuStrings.get("auto_cloud_backup_desc", lang),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 21.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showCloudBackupInfoDialog = false },
+                    modifier = Modifier.testTag("backup_cloud_info_close_button")
+                ) {
+                    Text(
+                        text = LakuStrings.get("auto_cloud_info_close", lang),
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldGreenPrimary
+                    )
+                }
+            }
+        )
     }
 }
 
