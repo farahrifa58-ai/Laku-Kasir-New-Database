@@ -521,11 +521,10 @@ fun ProductListScreen(
                                                     .crossfade(true)
                                                     .build(),
                                                 contentDescription = product.name,
-                                                contentScale = ContentScale.Fit,
+                                                contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .padding(2.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(RoundedCornerShape(10.dp))
                                             )
                                         } else {
                                             Icon(

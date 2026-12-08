@@ -366,12 +366,17 @@ fun AddEditProductScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ) {
                 if (resolvedImage != null) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(ImageUtils.PRODUCT_CARD_ASPECT_RATIO)
-                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                .padding(top = 12.dp, bottom = 10.dp)
+                                .size(188.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                 .clickable { openRepositionForCurrentPhoto() }
                                 .testTag("product_photo_preview_box"),
                             contentAlignment = Alignment.Center
@@ -388,12 +393,12 @@ fun AddEditProductScreen(
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .padding(10.dp),
+                                    .padding(8.dp),
                                 shape = RoundedCornerShape(20.dp),
                                 color = Color.Black.copy(alpha = 0.62f)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -401,7 +406,7 @@ fun AddEditProductScreen(
                                         imageVector = Icons.Default.OpenWith,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = LakuStrings.get("drag_photo_badge", lang),

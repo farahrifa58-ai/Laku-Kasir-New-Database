@@ -22,7 +22,7 @@ data class CropBox(
 
 object ImageUtils {
 
-    const val PRODUCT_CARD_ASPECT_RATIO = 2.15f
+    const val PRODUCT_CARD_ASPECT_RATIO = 1.0f
 
     /**
      * Resolves a stored image reference (internal file path, content URI string, or bundled

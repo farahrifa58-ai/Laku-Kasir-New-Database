@@ -56,4 +56,35 @@ class ImageUtilsTest {
         assertEquals(500, zoomedTopLeft.width)
         assertEquals(250, zoomedTopLeft.height)
     }
+
+    @Test
+    fun `square product card ratio crops portrait and landscape cleanly`() {
+        assertEquals(1.0f, ImageUtils.PRODUCT_CARD_ASPECT_RATIO, 0.001f)
+
+        // Portrait 800x1200 photo in square 400x400 viewport -> full width 800, height 800
+        val portraitCenter = ImageUtils.computeCropBox(
+            bitmapWidth = 800,
+            bitmapHeight = 1200,
+            viewportWidth = 400f,
+            viewportHeight = 400f,
+            zoom = 1f,
+            offsetX = 0f,
+            offsetY = 0f
+        )
+        assertEquals(0, portraitCenter.left)
+        assertEquals(200, portraitCenter.top)
+        assertEquals(800, portraitCenter.width)
+        assertEquals(800, portraitCenter.height)
+
+        // Landscape 1200x800 photo dragged left (-maxX) -> right 800x800 square
+        val (maxX, maxY) = ImageUtils.computeMaxOffsets(1200, 800, 400f, 400f, 1f)
+        assertEquals(100f, maxX, 0.01f)
+        assertEquals(0f, maxY, 0.01f)
+
+        val landscapeRight = ImageUtils.computeCropBox(1200, 800, 400f, 400f, 1f, -maxX, 0f)
+        assertEquals(400, landscapeRight.left)
+        assertEquals(0, landscapeRight.top)
+        assertEquals(800, landscapeRight.width)
+        assertEquals(800, landscapeRight.height)
+    }
 }

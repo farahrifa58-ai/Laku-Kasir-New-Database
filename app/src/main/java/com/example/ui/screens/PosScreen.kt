@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,6 +115,7 @@ import com.example.ui.theme.EmeraldGreenDark
 import com.example.ui.theme.EmeraldGreenPrimary
 import com.example.ui.theme.WarningYellow
 import com.example.util.FormatUtils
+import com.example.util.ImageUtils
 import com.example.util.LakuStrings
 import kotlinx.coroutines.launch
 
@@ -650,24 +652,33 @@ fun PosProductCard(
     val canMoveLater = positionNumber < totalCount
 
     Card(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = if (isReorderMode) BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.45f)) else null,
+        border = if (isReorderMode) {
+            BorderStroke(1.2.dp, EmeraldGreenPrimary.copy(alpha = 0.55f))
+        } else {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("product_card_${product.id}")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(76.dp)
+                    .aspectRatio(ImageUtils.PRODUCT_CARD_ASPECT_RATIO)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
                 contentAlignment = Alignment.Center
             ) {
                 val resolvedImage = remember(product.imageUri) {
-                    com.example.util.ImageUtils.resolveImageModel(product.imageUri)
+                    ImageUtils.resolveImageModel(product.imageUri)
                 }
                 if (resolvedImage != null) {
                     AsyncImage(
@@ -684,7 +695,7 @@ fun PosProductCard(
                         imageVector = Icons.Default.Inventory,
                         contentDescription = null,
                         tint = EmeraldGreenPrimary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
 
@@ -746,183 +757,255 @@ fun PosProductCard(
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = product.name,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
-                    lineHeight = 13.sp,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Spacer(modifier = Modifier.height(6.dp))
 
-                Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = product.name,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                lineHeight = 14.sp,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-                Row(verticalAlignment = Alignment.Bottom) {
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Text(
+                text = if (product.isUnlimitedStock) {
+                    LakuStrings.get("stock_unlimited_short", lang)
+                } else {
+                    "${LakuStrings.get("stock_prefix", lang)} ${FormatUtils.formatQty(product.stock, product.unit)}"
+                },
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (product.isLowStock && !product.isUnlimitedStock) FontWeight.Bold else FontWeight.Normal,
+                color = when {
+                    product.isUnlimitedStock -> EmeraldGreenPrimary
+                    product.isLowStock -> DangerRed
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            if (isReorderMode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(EmeraldGreenPrimary.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 4.dp)
+                ) {
+                    IconButton(
+                        onClick = onMoveEarlier,
+                        enabled = canMoveEarlier,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("move_product_earlier_${product.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = LakuStrings.get("move_earlier", lang),
+                            tint = if (canMoveEarlier) EmeraldGreenDark else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "#$positionNumber",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.sp,
+                        color = EmeraldGreenDark
+                    )
+
+                    IconButton(
+                        onClick = onMoveLater,
+                        enabled = canMoveLater,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("move_product_later_${product.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = LakuStrings.get("move_later", lang),
+                            tint = if (canMoveLater) EmeraldGreenDark else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else if (cartQuantity > 0.0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = FormatUtils.formatRupiah(product.sellingPrice),
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.5.sp,
-                        lineHeight = 15.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
                         color = EmeraldGreenDark,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "/${LakuStrings.translateUnit(product.unit, lang)}",
-                        fontSize = 9.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = EmeraldGreenPrimary.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.35f)),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(width = 26.dp, height = 32.dp)
+                                    .clickable { onDecrement() }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = LakuStrings.get("delete", lang),
+                                    tint = EmeraldGreenDark,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            Text(
+                                text = if (cartQuantity % 1.0 == 0.0) "${cartQuantity.toInt()}" else String.format(java.util.Locale.US, "%.1f", cartQuantity),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.5.sp,
+                                color = EmeraldGreenDark,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(width = 26.dp, height = 32.dp)
+                                    .clickable { onIncrement() }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = LakuStrings.get("add_btn", lang),
+                                    tint = if (isAtStockLimit) MaterialTheme.colorScheme.outline else EmeraldGreenDark,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-
-                Text(
-                    text = if (product.isUnlimitedStock) {
-                        LakuStrings.get("stock_unlimited_short", lang)
-                    } else {
-                        "${LakuStrings.get("stock_prefix", lang)} ${FormatUtils.formatQty(product.stock, product.unit)}"
-                    },
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
-                    fontWeight = if (product.isLowStock && !product.isUnlimitedStock) FontWeight.Bold else FontWeight.Normal,
-                    color = when {
-                        product.isUnlimitedStock -> EmeraldGreenPrimary
-                        product.isLowStock -> DangerRed
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                if (isReorderMode) {
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(30.dp)
-                            .background(EmeraldGreenPrimary.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 4.dp)
+                        verticalAlignment = Alignment.Bottom,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        IconButton(
-                            onClick = onMoveEarlier,
-                            enabled = canMoveEarlier,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .testTag("move_product_earlier_${product.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = LakuStrings.get("move_earlier", lang),
-                                tint = if (canMoveEarlier) EmeraldGreenDark else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
                         Text(
-                            text = "#$positionNumber",
+                            text = FormatUtils.formatRupiah(product.sellingPrice),
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 11.5.sp,
-                            color = EmeraldGreenDark
+                            fontSize = 12.5.sp,
+                            lineHeight = 15.sp,
+                            color = EmeraldGreenDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-
-                        IconButton(
-                            onClick = onMoveLater,
-                            enabled = canMoveLater,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .testTag("move_product_later_${product.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = LakuStrings.get("move_later", lang),
-                                tint = if (canMoveLater) EmeraldGreenDark else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                } else if (cartQuantity > 0.0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(30.dp)
-                            .background(EmeraldGreenPrimary.copy(alpha = 0.1f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 4.dp)
-                    ) {
-                        IconButton(
-                            onClick = onDecrement,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Remove,
-                                contentDescription = LakuStrings.get("delete", lang),
-                                tint = EmeraldGreenDark,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-
                         Text(
-                            text = if (cartQuantity % 1.0 == 0.0) "${cartQuantity.toInt()}" else String.format(java.util.Locale.US, "%.2f", cartQuantity),
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp,
-                            color = EmeraldGreenDark
-                        )
-
-                        IconButton(
-                            onClick = onIncrement,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = LakuStrings.get("add_btn", lang),
-                                tint = if (isAtStockLimit) MaterialTheme.colorScheme.outline else EmeraldGreenDark,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                } else {
-                    Button(
-                        onClick = onAddClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isOutOfStock) MaterialTheme.colorScheme.surfaceVariant else EmeraldGreenPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(30.dp)
-                            .testTag("add_to_cart_${product.id}")
-                    ) {
-                        if (!isOutOfStock) {
-                            Icon(
-                                imageVector = Icons.Default.AddShoppingCart,
-                                contentDescription = LakuStrings.get("add_btn", lang),
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = when {
-                                isOutOfStock -> LakuStrings.get("out_of_stock", lang)
-                                product.unit.equals("kg", ignoreCase = true) -> LakuStrings.get("choose_kg_btn", lang)
-                                else -> LakuStrings.get("add_btn", lang)
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isOutOfStock) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                            text = "/${LakuStrings.translateUnit(product.unit, lang)}",
+                            fontSize = 9.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
                         )
+                    }
+
+                    if (isOutOfStock) {
+                        Surface(
+                            onClick = onAddClick,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("add_to_cart_${product.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = LakuStrings.get("out_of_stock", lang),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else if (product.unit.equals("kg", ignoreCase = true)) {
+                        Surface(
+                            onClick = onAddClick,
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldGreenPrimary,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("add_to_cart_${product.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = LakuStrings.get("choose_kg_btn", lang),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "Kg",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = onAddClick,
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldGreenPrimary,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("add_to_cart_${product.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = LakuStrings.get("add_btn", lang),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
