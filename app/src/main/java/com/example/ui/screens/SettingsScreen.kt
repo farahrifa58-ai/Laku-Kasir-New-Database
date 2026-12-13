@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +37,7 @@ import com.example.ui.components.StoreAvatar
 import com.example.ui.screens.settings.*
 import com.example.ui.theme.PrimaryGreen
 import com.example.util.LakuStrings
+import com.example.util.TransactionAlertCoordinator
 
 private enum class SettingsSection {
     HUB,
@@ -50,6 +57,7 @@ fun SettingsScreen(
     viewModel: LakuKasirViewModel,
     onBack: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val storeProfile by viewModel.storeProfile.collectAsStateWithLifecycle()
     val lang = storeProfile.language
     var currentSection by remember { mutableStateOf(SettingsSection.HUB) }
@@ -219,6 +227,53 @@ fun SettingsScreen(
                     accentColor = Color(0xFF059669),
                     onClick = { currentSection = SettingsSection.USER_MODE_SYNC },
                     tag = "settings_card_user_mode_sync"
+                )
+
+                // 1c. Real-Time Cash Register Sound Alert Toggle Card (per-device ON/OFF + Sound Choice)
+                var hasNotifPermission by remember {
+                    mutableStateOf(TransactionAlertCoordinator.hasNotificationPermission(context))
+                }
+                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasNotifPermission = granted
+                }
+
+                TransactionSoundToggleCard(
+                    enabled = storeProfile.transactionSoundEnabled,
+                    selectedPresetKey = storeProfile.transactionSoundPreset,
+                    needsNotificationPermission = storeProfile.transactionSoundEnabled &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !hasNotifPermission,
+                    lang = lang,
+                    onToggle = { newValue ->
+                        viewModel.setTransactionSoundEnabled(newValue)
+                        if (newValue) {
+                            viewModel.testTransactionSound(storeProfile.transactionSoundPreset)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !TransactionAlertCoordinator.hasNotificationPermission(context)
+                            ) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        Toast.makeText(
+                            context,
+                            LakuStrings.get(if (newValue) "tx_sound_enabled_toast" else "tx_sound_disabled_toast", lang),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onSelectPreset = { presetKey ->
+                        viewModel.setTransactionSoundPreset(presetKey)
+                        viewModel.testTransactionSound(presetKey)
+                    },
+                    onTestSound = {
+                        viewModel.testTransactionSound(storeProfile.transactionSoundPreset)
+                    },
+                    onGrantNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
                 )
 
                 // 2. Receipt Customization Card
@@ -436,6 +491,241 @@ private fun SettingsMenuCard(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun TransactionSoundToggleCard(
+    enabled: Boolean,
+    selectedPresetKey: String,
+    needsNotificationPermission: Boolean,
+    lang: String,
+    onToggle: (Boolean) -> Unit,
+    onSelectPreset: (String) -> Unit,
+    onTestSound: () -> Unit,
+    onGrantNotificationPermission: () -> Unit
+) {
+    val accent = if (enabled) PrimaryGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    val soundOptions = remember(lang) {
+        listOf(
+            "nada_uang" to LakuStrings.get("tx_sound_preset_uang", lang),
+            "mesin_kasir" to LakuStrings.get("tx_sound_preset_kasir", lang),
+            "bunyi_uang" to LakuStrings.get("tx_sound_preset_bunyi_uang", lang)
+        )
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_card_transaction_sound"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = if (enabled) BorderStroke(1.dp, PrimaryGreen.copy(alpha = 0.25f)) else null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(!enabled) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (enabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = LakuStrings.get("tx_sound_title", lang),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = LakuStrings.get(if (enabled) "tx_sound_desc_on" else "tx_sound_desc_off", lang),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = accent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = LakuStrings.get(if (enabled) "tx_sound_on_badge" else "tx_sound_off_badge", lang),
+                            color = accent,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PrimaryGreen
+                        ),
+                        modifier = Modifier.testTag("toggle_transaction_sound")
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = LakuStrings.get("tx_sound_type_label", lang),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = onTestSound,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("test_transaction_sound_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VolumeUp,
+                        contentDescription = null,
+                        tint = PrimaryGreen,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = LakuStrings.get("tx_sound_test_btn", lang),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryGreen,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                soundOptions.forEach { (presetKey, label) ->
+                    val isSelected = selectedPresetKey == presetKey
+                    Surface(
+                        onClick = { onSelectPreset(presetKey) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) PrimaryGreen else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) PrimaryGreen else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .testTag("sound_preset_$presetKey")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (needsNotificationPermission) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFFEF3C7),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = LakuStrings.get("tx_notif_permission_needed", lang),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = Color(0xFF92400E),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = onGrantNotificationPermission,
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFD97706),
+                            modifier = Modifier.testTag("grant_tx_notification_permission_btn")
+                        ) {
+                            Text(
+                                text = LakuStrings.get("tx_notif_permission_grant", lang),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

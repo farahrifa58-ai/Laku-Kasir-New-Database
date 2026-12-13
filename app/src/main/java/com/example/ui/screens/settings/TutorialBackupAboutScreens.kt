@@ -258,6 +258,9 @@ fun BackupRestoreSettingsScreen(
                     onProfileRestored = { restored ->
                         viewModel.updateStoreProfile(restored)
                     },
+                    onCashDrawerRestored = { records ->
+                        viewModel.mergeRestoredCashDrawerRecords(records)
+                    },
                     onSuccess = { prodCount, txCount ->
                         isBusy = false
                         viewModel.triggerManualSync()
@@ -537,7 +540,8 @@ fun BackupRestoreSettingsScreen(
                         isBusy = true
                         scope.launch {
                             val file = BackupRestoreHelper.createBackupJson(
-                                context, storeProfile, allProducts, allTransactions, allExpenses
+                                context, storeProfile, allProducts, allTransactions, allExpenses,
+                                cashDrawerRecords = viewModel.getAllCashDrawerRecords()
                             )
                             val saved = if (file != null) {
                                 BackupRestoreHelper.saveBackupToDevice(context, file)
@@ -569,7 +573,8 @@ fun BackupRestoreSettingsScreen(
                     onClick = {
                         scope.launch {
                             val file = BackupRestoreHelper.createBackupJson(
-                                context, storeProfile, allProducts, allTransactions, allExpenses
+                                context, storeProfile, allProducts, allTransactions, allExpenses,
+                                cashDrawerRecords = viewModel.getAllCashDrawerRecords()
                             )
                             if (file != null) {
                                 viewModel.updateLastBackupTimestamp()
@@ -597,7 +602,8 @@ fun BackupRestoreSettingsScreen(
                     onClick = {
                         scope.launch {
                             val file = BackupRestoreHelper.createBackupJson(
-                                context, storeProfile, allProducts, allTransactions, allExpenses
+                                context, storeProfile, allProducts, allTransactions, allExpenses,
+                                cashDrawerRecords = viewModel.getAllCashDrawerRecords()
                             )
                             if (file != null) {
                                 viewModel.updateLastBackupTimestamp()

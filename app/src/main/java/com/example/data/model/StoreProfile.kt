@@ -42,5 +42,8 @@ data class StoreProfile(
     val kasirShowDashboard: Boolean = false,
     val kasirShowExpenses: Boolean = false,
     // Product form display preferences
-    val showSupplierSectionInProductForm: Boolean = true
+    val showSupplierSectionInProductForm: Boolean = true,
+    // Local device notification sound for real-time incoming/completed transactions
+    val transactionSoundEnabled: Boolean = true,
+    val transactionSoundPreset: String = "mesin_kasir"
 )

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,17 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Receipt
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,8 +53,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +64,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CashDrawerCalculator
 import com.example.data.model.Categories
 import com.example.data.model.Expense
 import com.example.data.model.StoreProfile
@@ -77,6 +80,7 @@ import com.example.ui.Screen
 import com.example.ui.components.AppBottomBar
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.CompactSearchBar
+import com.example.ui.components.OpeningCashDrawerDialog
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.EmeraldGreenDark
 import com.example.ui.theme.EmeraldGreenPrimary
@@ -95,9 +99,16 @@ fun ExpenseScreen(
     onNavigate: (Screen) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val context = LocalContext.current
     val lang = storeProfile.language
     val expenses by viewModel.allExpenses.collectAsState()
+    val transactions by viewModel.allTransactions.collectAsState()
+    val todayCashDrawer by viewModel.todayCashDrawer.collectAsState()
     val cart by viewModel.cart.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshTodayCashDrawerIfDateChanged()
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedPeriod by remember { mutableStateOf("all") } // "today", "week", "month", "all"
@@ -107,15 +118,12 @@ fun ExpenseScreen(
     var showExpenseDialog by remember { mutableStateOf(false) }
     var expenseToEdit by remember { mutableStateOf<Expense?>(null) }
     var expenseToDelete by remember { mutableStateOf<Expense?>(null) }
+    var showCashDrawerDialog by remember { mutableStateOf(false) }
 
     // Filter calculations
-    val now = Calendar.getInstance()
-    val startOfToday = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
+    val nowMillis = System.currentTimeMillis()
+    val startOfToday = CashDrawerCalculator.startOfDayMillis(nowMillis)
+    val endOfToday = CashDrawerCalculator.endOfDayMillis(nowMillis)
 
     val startOfWeek = Calendar.getInstance().apply {
         add(Calendar.DAY_OF_YEAR, -7)
@@ -128,6 +136,19 @@ fun ExpenseScreen(
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
+
+    val todayDrawerSummary = remember(todayCashDrawer.activeAmount, transactions, expenses, startOfToday, endOfToday) {
+        CashDrawerCalculator.computeSummary(
+            openingBalance = todayCashDrawer.activeAmount,
+            transactions = transactions,
+            expenses = expenses,
+            startMillis = startOfToday,
+            endMillis = endOfToday
+        )
+    }
+    val todayDateFormatted = remember(nowMillis, lang) {
+        SimpleDateFormat("dd MMM yyyy", LakuStrings.localeFor(lang)).format(Date(nowMillis))
+    }
 
     val filteredExpenses = expenses.filter { expense ->
         val matchesPeriod = when (selectedPeriod) {
@@ -191,9 +212,207 @@ fun ExpenseScreen(
                 .background(bg)
                 .padding(innerPadding)
                 .background(bg),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 1. Compact Card: Saldo Awal Laci (Uang Kembalian) - separated from operational expenses
+            item {
+                val isDark = bg == com.example.ui.theme.DarkBackground
+                val cardBg = if (isDark) Color(0xFF0F2419) else Color.White
+                val badgeBg = if (isDark) Color(0xFF143D26) else Color(0xFFECFDF5)
+                val badgeBorder = EmeraldGreenPrimary.copy(alpha = 0.3f)
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.28f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("opening_cash_drawer_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(EmeraldGreenPrimary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = EmeraldGreenPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = LakuStrings.get("cash_drawer_card_title", lang),
+                                        fontSize = 13.sp,
+                                        letterSpacing = (-0.15).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val shiftSuffix = if (todayCashDrawer.note.isNotBlank()) " • ${todayCashDrawer.note}" else ""
+                                    Text(
+                                        text = "${LakuStrings.get("cash_drawer_shift_date_prefix", lang)} $todayDateFormatted$shiftSuffix",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            Button(
+                                onClick = { showCashDrawerDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(35.dp)
+                                    .testTag("edit_opening_cash_drawer_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = LakuStrings.get("cash_drawer_edit_btn", lang),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Active Balance + Revision pill
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = FormatUtils.formatRupiah(todayCashDrawer.activeAmount),
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = EmeraldGreenDark
+                            )
+
+                            if (todayCashDrawer.history.isNotEmpty()) {
+                                Surface(
+                                    onClick = { showCashDrawerDialog = true },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = EmeraldGreenPrimary.copy(alpha = 0.1f)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = EmeraldGreenDark,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "${todayCashDrawer.history.size}${LakuStrings.get("cash_drawer_changes_suffix", lang)}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = EmeraldGreenDark
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Clear distinction notice: Not an operational expense
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeBg,
+                            border = BorderStroke(0.8.dp, badgeBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = EmeraldGreenDark,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = LakuStrings.get("cash_drawer_not_expense_badge", lang),
+                                    fontSize = 11.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldGreenDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.7.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Compact 3-column live drawer cash formula strip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DrawerMiniMetric(
+                                label = LakuStrings.get("cash_drawer_mini_in", lang),
+                                value = FormatUtils.formatRupiah(todayDrawerSummary.cashSalesTotal),
+                                valueColor = EmeraldGreenDark,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DrawerMiniMetric(
+                                label = LakuStrings.get("cash_drawer_mini_out", lang),
+                                value = FormatUtils.formatRupiah(todayDrawerSummary.cashExpensesTotal),
+                                valueColor = DangerRed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DrawerMiniMetric(
+                                label = LakuStrings.get("cash_drawer_mini_drawer", lang),
+                                value = FormatUtils.formatRupiah(todayDrawerSummary.expectedDrawerCash),
+                                valueColor = if (todayDrawerSummary.expectedDrawerCash >= 0) EmeraldGreenPrimary else DangerRed,
+                                isHighlighted = true,
+                                modifier = Modifier.weight(1.06f)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Period selector tabs
             item {
                 val periods = listOf(
@@ -214,11 +433,11 @@ fun ExpenseScreen(
                             shape = RoundedCornerShape(20.dp),
                             color = if (isSelected) EmeraldGreenPrimary else MaterialTheme.colorScheme.surface,
                             border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(34.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                                modifier = Modifier.padding(horizontal = 13.dp)
                             ) {
                                 Text(
                                     text = label,
@@ -234,10 +453,10 @@ fun ExpenseScreen(
                 }
             }
 
-            // Summary Card
+            // Operational Expense Summary Card (Strictly excludes Saldo Awal Laci)
             item {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)), // Soft rose red
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -245,15 +464,19 @@ fun ExpenseScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(26.dp)
                                         .clip(CircleShape)
                                         .background(DangerRed.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
@@ -262,30 +485,53 @@ fun ExpenseScreen(
                                         imageVector = Icons.Default.MoneyOff,
                                         contentDescription = null,
                                         tint = DangerRed,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = LakuStrings.get("total_expenses", lang),
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
+                                    letterSpacing = (-0.15).sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF991B1B)
+                                    color = Color(0xFF991B1B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = DangerRed.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = LakuStrings.get("expense_operational_badge", lang),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF991B1B),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = FormatUtils.formatRupiah(totalExpenseAmount),
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = DangerRed
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "• ${filteredExpenses.size} ${LakuStrings.get("expense_records_count", lang)}",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFB91C1C),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = FormatUtils.formatRupiah(totalExpenseAmount),
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = DangerRed
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${filteredExpenses.size} ${LakuStrings.get("expense_records_count", lang)}",
-                                fontSize = 12.sp,
-                                color = Color(0xFFB91C1C)
-                            )
                         }
 
                         Button(
@@ -294,11 +540,13 @@ fun ExpenseScreen(
                                 showExpenseDialog = true
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("record_expense_button")
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("record_expense_button")
                         ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = LakuStrings.get("add_short", lang),
@@ -468,6 +716,26 @@ fun ExpenseScreen(
         )
     }
 
+    // Opening Cash Drawer Modal Dialog
+    if (showCashDrawerDialog) {
+        OpeningCashDrawerDialog(
+            currentRecord = todayCashDrawer,
+            todayCashSales = todayDrawerSummary.cashSalesTotal,
+            todayCashExpenses = todayDrawerSummary.cashExpensesTotal,
+            lang = lang,
+            onDismiss = { showCashDrawerDialog = false },
+            onSave = { amount, note ->
+                viewModel.saveOpeningCashDrawer(amount, note)
+                showCashDrawerDialog = false
+                Toast.makeText(
+                    context,
+                    LakuStrings.get("cash_drawer_saved_toast", lang),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+
     // Delete Confirmation Dialog
     if (expenseToDelete != null) {
         AlertDialog(
@@ -500,6 +768,43 @@ fun ExpenseScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun DrawerMiniMetric(
+    label: String,
+    value: String,
+    valueColor: Color,
+    isHighlighted: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (isHighlighted) EmeraldGreenPrimary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                letterSpacing = (-0.15).sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

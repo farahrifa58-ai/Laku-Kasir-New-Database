@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,13 +18,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +53,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,8 +62,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,6 +121,7 @@ fun CheckoutScreen(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var showProofPreviewDialog by remember { mutableStateOf(false) }
+    var showManualPpnInput by remember(manualPpnAmountText) { mutableStateOf(manualPpnAmountText.isNotBlank()) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -215,24 +219,84 @@ fun CheckoutScreen(
     Scaffold(
         containerColor = bg,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets(0),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         topBar = {
-            TopAppBar(
-                title = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(50.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("checkout_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = LakuStrings.get("back", lang),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Text(
                         text = LakuStrings.get("payment", lang),
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("checkout_back_button")) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = LakuStrings.get("back", lang))
+                }
+            }
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.processCheckout { savedTx ->
+                                onSuccess(savedTx)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("confirm_checkout_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = LakuStrings.get("confirm_view_receipt", lang),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
+                }
+            }
         }
     ) { innerPadding ->
         Column(
@@ -240,127 +304,131 @@ fun CheckoutScreen(
                 .fillMaxSize()
                 .background(bg)
                 .padding(innerPadding)
-                .imePadding()
-                .navigationBarsPadding()
-                .background(bg)
                 .verticalScroll(rememberScrollState())
-                .background(bg)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Total Card Highlight
+            // Compact 1-Row Total Tagihan Banner
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = EmeraldGreenDark),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = LakuStrings.get("total_bill", lang),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = 0.85f),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = LakuStrings.get("total_bill", lang),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.88f),
+                            letterSpacing = 0.6.sp
+                        )
+                        if (discountVal > 0) {
+                            Text(
+                                text = "${LakuStrings.get("saved_discount", lang)} ${FormatUtils.formatRupiah(discountVal)}",
+                                fontSize = 11.sp,
+                                color = Color(0xFFFFD54F),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Text(
                         text = FormatUtils.formatRupiah(totalPayable),
-                        fontSize = 28.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
-                    if (discountVal > 0) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "${LakuStrings.get("saved_discount", lang)} ${FormatUtils.formatRupiah(discountVal)}",
-                            fontSize = 12.sp,
-                            color = Color(0xFFFFD54F),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
             }
 
-            // Payment Methods
-            Text(
-                text = LakuStrings.get("payment_method", lang),
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp
-            )
-
+            // Compact 3 + 2 Payment Methods Grid
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Categories.PAYMENT_METHODS.chunked(2).forEach { rowMethods ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowMethods.forEach { method ->
-                            val isSelected = selectedPaymentMethod == method
-                            val icon: ImageVector = when (method) {
-                                "Tunai" -> Icons.Default.Money
-                                "Transfer" -> Icons.Default.AccountBalance
-                                "QRIS" -> Icons.Default.QrCode
-                                "Debit/Kredit" -> Icons.Default.CreditCard
-                                "Kasbon" -> Icons.Default.PendingActions
-                                else -> Icons.Default.Money
-                            }
+                Text(
+                    text = LakuStrings.get("payment_method", lang),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp
+                )
 
-                            Surface(
-                                onClick = {
-                                    viewModel.selectedPaymentMethod.value = method
-                                    if (method == "Tunai" && cashReceivedText.isBlank()) {
-                                        viewModel.setExactCash()
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) {
-                                    if (method == "Kasbon") StatusDebt else EmeraldGreenPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                tonalElevation = if (isSelected) 4.dp else 1.dp,
-                                shadowElevation = if (isSelected) 3.dp else 0.dp,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
+                val firstRow = Categories.PAYMENT_METHODS.take(3)
+                val secondRow = Categories.PAYMENT_METHODS.drop(3)
+                listOf(firstRow, secondRow).forEach { rowMethods ->
+                    if (rowMethods.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            rowMethods.forEach { method ->
+                                val isSelected = selectedPaymentMethod == method
+                                val icon: ImageVector = when (method) {
+                                    "Tunai" -> Icons.Default.Money
+                                    "Transfer" -> Icons.Default.AccountBalance
+                                    "QRIS" -> Icons.Default.QrCode
+                                    "Debit/Kredit" -> Icons.Default.CreditCard
+                                    "Kasbon" -> Icons.Default.PendingActions
+                                    else -> Icons.Default.Money
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        viewModel.selectedPaymentMethod.value = method
+                                        if (method == "Tunai" && cashReceivedText.isBlank()) {
+                                            viewModel.setExactCash()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(11.dp),
                                     color = if (isSelected) {
-                                        if (method == "Kasbon") StatusDebt else EmeraldGreenDark
+                                        if (method == "Kasbon") StatusDebt else EmeraldGreenPrimary
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("payment_method_$method")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    tonalElevation = if (isSelected) 3.dp else 1.dp,
+                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            if (method == "Kasbon") StatusDebt else EmeraldGreenDark
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .testTag("payment_method_$method")
                                 ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = LakuStrings.translatePaymentMethod(method, lang),
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = LakuStrings.translatePaymentMethod(method, lang),
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.5.sp,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -368,15 +436,15 @@ fun CheckoutScreen(
                 }
             }
 
-            // Cash Payment Section
+            // Compact Cash Payment Section (2-column Uang Diterima + Kembalian)
             if (selectedPaymentMethod == "Tunai") {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -386,158 +454,199 @@ fun CheckoutScreen(
                             Text(
                                 text = LakuStrings.get("cash_payment_title", lang),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 color = EmeraldGreenDark
                             )
                             Surface(
                                 onClick = { viewModel.setExactCash() },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 color = EmeraldGreenPrimary,
-                                modifier = Modifier.testTag("exact_cash_button")
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("exact_cash_button")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(LakuStrings.get("exact_cash", lang), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text(
+                                        text = LakuStrings.get("exact_cash", lang),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
                                 }
                             }
                         }
 
-                        OutlinedTextField(
-                            value = TextFieldValue(cashReceivedText, TextRange(cashReceivedText.length)),
-                            onValueChange = { viewModel.cashReceivedInput.value = FormatUtils.formatInputDotted(it.text) },
-                            label = { Text(LakuStrings.get("cash_received", lang)) },
-                            placeholder = { Text("${LakuStrings.get("example_prefix", lang)} ${FormatUtils.formatNumberWithDots(totalPayable)}") },
-                            prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.Bold) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("cash_received_input"),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        Text(
-                            text = LakuStrings.get("quick_add", lang),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        // Side-by-side Uang Diterima & Kembalian
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            quickAddOptions.forEach { amount ->
-                                val btnText = if (amount >= 1000) "+${(amount / 1000).toInt()}k" else "+${amount.toInt()}"
-                                OutlinedButton(
-                                    onClick = { viewModel.addQuickCash(amount) },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
-                                    shape = RoundedCornerShape(10.dp)
+                            OutlinedTextField(
+                                value = TextFieldValue(cashReceivedText, TextRange(cashReceivedText.length)),
+                                onValueChange = { viewModel.cashReceivedInput.value = FormatUtils.formatInputDotted(it.text) },
+                                label = {
+                                    Text(
+                                        text = LakuStrings.get("cash_received", lang),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = FormatUtils.formatNumberWithDots(totalPayable),
+                                        fontSize = 13.sp,
+                                        maxLines = 1
+                                    )
+                                },
+                                prefix = { Text("${FormatUtils.currencySymbol} ", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                                textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .testTag("cash_received_input"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    isCashShort -> DangerRed.copy(alpha = 0.12f)
+                                    changeAmount > 0.0 -> EmeraldGreenPrimary.copy(alpha = 0.14f)
+                                    else -> MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        isCashShort -> DangerRed.copy(alpha = 0.45f)
+                                        changeAmount > 0.0 -> EmeraldGreenPrimary.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .padding(top = 5.dp)
+                                    .heightIn(min = 54.dp)
+                                    .testTag("change_info_row")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = btnText,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = if (isCashShort) LakuStrings.get("underpaid_warning", lang) else LakuStrings.get("change", lang),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        color = if (isCashShort) DangerRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (isCashShort) {
+                                            FormatUtils.formatRupiah(totalPayable - cashReceived)
+                                        } else {
+                                            FormatUtils.formatRupiah(changeAmount)
+                                        },
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 18.sp,
+                                        color = when {
+                                            isCashShort -> DangerRed
+                                            changeAmount > 0.0 -> EmeraldGreenDark
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = when {
-                                isCashShort -> DangerRed.copy(alpha = 0.12f)
-                                changeAmount > 0.0 -> EmeraldGreenPrimary.copy(alpha = 0.14f)
-                                else -> MaterialTheme.colorScheme.surface
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    isCashShort -> DangerRed.copy(alpha = 0.4f)
-                                    changeAmount > 0.0 -> EmeraldGreenPrimary.copy(alpha = 0.4f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("change_info_row")
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = LakuStrings.get("quick_add", lang),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column {
-                                    Text(
-                                        text = if (isCashShort) LakuStrings.get("underpaid_warning", lang) else LakuStrings.get("change", lang),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = if (isCashShort) DangerRed else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Text(
-                                    text = if (isCashShort) {
-                                        FormatUtils.formatRupiah(totalPayable - cashReceived)
-                                    } else {
-                                        FormatUtils.formatRupiah(changeAmount)
-                                    },
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 22.sp,
-                                    color = when {
-                                        isCashShort -> DangerRed
-                                        changeAmount > 0.0 -> EmeraldGreenDark
-                                        else -> MaterialTheme.colorScheme.onSurface
+                                quickAddOptions.forEach { amount ->
+                                    val btnText = if (amount >= 1000) "+${(amount / 1000).toInt()}k" else "+${amount.toInt()}"
+                                    OutlinedButton(
+                                        onClick = { viewModel.addQuickCash(amount) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp),
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(9.dp)
+                                    ) {
+                                        Text(
+                                            text = btnText,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
                 }
             } else if (selectedPaymentMethod == "Transfer" || selectedPaymentMethod == "QRIS") {
-                // Payment Proof Card for Transfer / QRIS
+                // Compact Payment Proof Card for Transfer / QRIS
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
                     border = BorderStroke(1.dp, EmeraldGreenPrimary.copy(alpha = 0.25f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 color = EmeraldGreenPrimary.copy(alpha = 0.14f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Receipt,
                                     contentDescription = null,
                                     tint = EmeraldGreenPrimary,
-                                    modifier = Modifier.padding(8.dp).size(18.dp)
+                                    modifier = Modifier.padding(7.dp).size(16.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = LakuStrings.get("payment_proof_title", lang),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     color = EmeraldGreenDark
                                 )
                                 Text(
                                     text = LakuStrings.get("payment_proof_desc", lang),
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    lineHeight = 15.sp
+                                    lineHeight = 14.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -547,8 +656,8 @@ fun CheckoutScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(175.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(124.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surface)
                                     .clickable { showProofPreviewDialog = true }
                                     .testTag("payment_proof_thumbnail")
@@ -567,23 +676,23 @@ fun CheckoutScreen(
                                     color = Color.Black.copy(alpha = 0.55f),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(8.dp)
+                                        .padding(6.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.ZoomIn,
                                             contentDescription = null,
                                             tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(13.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = LakuStrings.get("view_payment_proof", lang),
                                             color = Color.White,
-                                            fontSize = 11.sp,
+                                            fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -609,19 +718,19 @@ fun CheckoutScreen(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, EmeraldGreenPrimary),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
+                                    .height(40.dp)
                                     .testTag("take_proof_photo_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.CameraAlt,
                                     contentDescription = null,
                                     tint = EmeraldGreenDark,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = LakuStrings.get("take_photo", lang),
                                     fontSize = 12.sp,
@@ -640,19 +749,19 @@ fun CheckoutScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
+                                    .height(40.dp)
                                     .testTag("pick_proof_gallery_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.PhotoLibrary,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = LakuStrings.get("pick_gallery", lang),
                                     fontSize = 12.sp,
@@ -671,16 +780,16 @@ fun CheckoutScreen(
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.6f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
                                     modifier = Modifier
-                                        .height(42.dp)
+                                        .height(40.dp)
                                         .testTag("remove_proof_photo_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
                                         contentDescription = LakuStrings.get("remove_photo", lang),
                                         tint = DangerRed,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
@@ -693,48 +802,94 @@ fun CheckoutScreen(
                     color = StatusDebt.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(11.dp)) {
                         Text(
                             text = LakuStrings.get("debt_note_title", lang),
                             fontWeight = FontWeight.Bold,
                             color = StatusDebt,
-                            fontSize = 14.sp
+                            fontSize = 13.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = LakuStrings.get("debt_note_desc", lang),
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
 
-            // Tax / PPN Section
+            // Compact PPN Card (1 thin row by default; hides Nominal PPN Manual until expanded/enabled)
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
-                                text = LakuStrings.get("ppn_full_title", lang),
+                                text = LakuStrings.get("ppn_label", lang),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                fontSize = 13.5.sp
                             )
-                            Text(
-                                text = LakuStrings.get("ppn_full_desc", lang),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (!isPpnAuto) {
+                                Surface(
+                                    onClick = { showManualPpnInput = !showManualPpnInput },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (showManualPpnInput || manualPpnVal > 0.0) {
+                                        EmeraldGreenPrimary.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (showManualPpnInput || manualPpnVal > 0.0) {
+                                            EmeraldGreenPrimary.copy(alpha = 0.5f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier.testTag("toggle_manual_ppn_button")
+                                ) {
+                                    Text(
+                                        text = if (manualPpnVal > 0.0) {
+                                            "+ ${FormatUtils.formatRupiah(manualPpnVal)}"
+                                        } else {
+                                            LakuStrings.get("ppn_mode_manual", lang)
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (showManualPpnInput || manualPpnVal > 0.0) {
+                                            EmeraldGreenDark
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else {
+                                val rateLabel = if (ppnRate % 1.0 == 0.0) "${ppnRate.toInt()}%" else "$ppnRate%"
+                                Text(
+                                    text = "$rateLabel (+${FormatUtils.formatRupiah(ppnVal)})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldGreenDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Switch(
@@ -748,66 +903,25 @@ fun CheckoutScreen(
                         )
                     }
 
-                    if (isPpnAuto) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val rateLabel = if (ppnRate % 1.0 == 0.0) "${ppnRate.toInt()}%" else "$ppnRate%"
-                            Text(
-                                text = "${LakuStrings.get("ppn_rate_prefix", lang)} $rateLabel",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "+ ${FormatUtils.formatRupiah(ppnVal)}",
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldGreenDark,
-                                fontSize = 14.sp
-                            )
-                        }
-                    } else {
+                    AnimatedVisibility(visible = !isPpnAuto && (showManualPpnInput || manualPpnAmountText.isNotBlank())) {
                         OutlinedTextField(
                             value = TextFieldValue(manualPpnAmountText, TextRange(manualPpnAmountText.length)),
                             onValueChange = { viewModel.manualPpnAmount.value = FormatUtils.formatInputDotted(it.text) },
-                            label = { Text(LakuStrings.get("manual_ppn_label", lang)) },
-                            prefix = { Text("${FormatUtils.currencySymbol} ") },
+                            label = { Text(LakuStrings.get("manual_ppn_label", lang), fontSize = 11.5.sp) },
+                            prefix = { Text("${FormatUtils.currencySymbol} ", fontSize = 13.sp) },
+                            textStyle = LocalTextStyle.current.copy(fontSize = 13.5.sp),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             placeholder = { Text("0") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                                .testTag("manual_ppn_input"),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp)
                         )
                     }
                 }
             }
-
-            // Confirm Checkout Button
-            Button(
-                onClick = {
-                    viewModel.processCheckout { savedTx ->
-                        onSuccess(savedTx)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("confirm_checkout_button")
-            ) {
-                Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = LakuStrings.get("confirm_view_receipt", lang),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 

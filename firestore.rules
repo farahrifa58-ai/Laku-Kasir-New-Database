@@ -75,7 +75,8 @@ service cloud.firestore {
         data.minStockAlert is number && data.minStockAlert >= 0 &&
         data.supplierName is string && data.supplierName.size() <= 120 &&
         data.supplierPhone is string && data.supplierPhone.size() <= 40 &&
-        (!('imageKey' in data) || (data.imageKey is string && data.imageKey.size() <= 150)) &&
+        (!('imageKey' in data) || (data.imageKey is string && data.imageKey.size() <= 250000)) &&
+        (!('displayOrder' in data) || (data.displayOrder is int)) &&
         data.clientCreatedAt is int && data.clientCreatedAt >= 0 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -177,7 +178,8 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'syncId', 'name', 'category', 'unit', 'barcode',
           'costPrice', 'sellingPrice', 'stock', 'unlimitedStock', 'minStockAlert',
-          'supplierName', 'supplierPhone', 'imageKey', 'clientCreatedAt', 'createdAt', 'updatedAt'
+          'supplierName', 'supplierPhone', 'imageKey', 'displayOrder',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidProduct(incoming(), userId, productId);
 
@@ -189,10 +191,11 @@ service cloud.firestore {
         incoming().clientCreatedAt == existing().clientCreatedAt &&
         incoming().createdAt == existing().createdAt && (
           incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayOrder', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'unit', 'barcode', 'costPrice', 'sellingPrice',
             'stock', 'unlimitedStock', 'minStockAlert', 'supplierName', 'supplierPhone',
-            'imageKey', 'updatedAt'
+            'imageKey', 'displayOrder', 'updatedAt'
           ])
         );
 

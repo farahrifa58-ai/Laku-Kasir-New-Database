@@ -8,13 +8,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,8 +48,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,8 +63,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -102,33 +108,178 @@ fun ReceiptScreen(
     }
 
     val bg = MaterialTheme.colorScheme.background
-    val isKasirMode = storeProfile.userMode == "kasir"
+    val isDark = bg == com.example.ui.theme.DarkBackground
+    val headerBg = if (isDark) Color(0xFF0D2818) else Color(0xFFE8F8EE)
+    val headerTitleColor = if (isDark) Color(0xFFDCFCE7) else Color(0xFF14532D)
+    val headerIconColor = if (isDark) Color(0xFF86EFAC) else Color(0xFF15803D)
+
+    val triggerPrint = {
+        if (storeProfile.printerAddress.isNotBlank() && BluetoothPrinterHelper.hasBluetoothPermission(context)) {
+            scope.launch {
+                val printed = BluetoothPrinterHelper.printRawText(
+                    context = context,
+                    printerAddress = storeProfile.printerAddress,
+                    content = receiptText
+                )
+                if (printed) {
+                    Toast.makeText(context, LakuStrings.get("test_print_success", lang), Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, LakuStrings.get("test_print_failed", lang), Toast.LENGTH_SHORT).show()
+                    ReceiptExportHelper.printReceipt(context, transaction, storeProfile)
+                }
+            }
+        } else {
+            ReceiptExportHelper.printReceipt(context, transaction, storeProfile)
+        }
+        Unit
+    }
 
     Scaffold(
         containerColor = bg,
         contentColor = MaterialTheme.colorScheme.onBackground,
+        contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(
-                title = { Text(LakuStrings.get("receipt", lang), fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("receipt_back_button")) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = LakuStrings.get("back", lang))
+            Surface(
+                color = headerBg,
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("receipt_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = LakuStrings.get("back", lang),
+                            tint = headerIconColor
+                        )
                     }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        showShareBottomSheet = true
-                    }, modifier = Modifier.testTag("receipt_share_top_button")) {
-                        Icon(imageVector = Icons.Default.Share, contentDescription = LakuStrings.get("share", lang))
+                    Text(
+                        text = LakuStrings.get("receipt", lang),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = headerTitleColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { showShareBottomSheet = true },
+                        modifier = Modifier.testTag("receipt_share_top_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = LakuStrings.get("share", lang),
+                            tint = headerIconColor
+                        )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (MaterialTheme.colorScheme.background == com.example.ui.theme.DarkBackground) Color(0xFF0D2818) else Color(0xFFE8F8EE),
-                    titleContentColor = if (MaterialTheme.colorScheme.background == com.example.ui.theme.DarkBackground) Color(0xFFDCFCE7) else Color(0xFF14532D),
-                    navigationIconContentColor = if (MaterialTheme.colorScheme.background == com.example.ui.theme.DarkBackground) Color(0xFF86EFAC) else Color(0xFF15803D),
-                    actionIconContentColor = if (MaterialTheme.colorScheme.background == com.example.ui.theme.DarkBackground) Color(0xFF86EFAC) else Color(0xFF15803D)
-                )
-            )
+                }
+            }
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = triggerPrint,
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenDark),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("receipt_print_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Print,
+                                contentDescription = LakuStrings.get("print_btn", lang),
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = LakuStrings.get("print_btn", lang),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = { showShareBottomSheet = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("receipt_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = LakuStrings.get("share_btn", lang),
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = LakuStrings.get("share_btn", lang),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onNewTransaction,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("receipt_new_transaction_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ShoppingCart,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = LakuStrings.get("new_transaction", lang),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         // Both Kasir & Owner may view receipt, view payment proof, print, and share; no edit/delete controls are shown here.
@@ -137,109 +288,124 @@ fun ReceiptScreen(
                 .fillMaxSize()
                 .background(bg)
                 .padding(innerPadding)
-                .background(bg)
                 .verticalScroll(rememberScrollState())
-                .background(bg)
-                .padding(16.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Receipt Card Thermal Paper Style
+            // Compact Receipt Card Thermal Paper Style
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("receipt_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (storeProfile.showStoreLogoOnReceipt) {
                         StoreAvatar(
                             storeProfile = storeProfile,
-                            size = 76.dp,
-                            shape = RoundedCornerShape(14.dp),
+                            size = 44.dp,
+                            shape = RoundedCornerShape(10.dp),
                             contentDescription = LakuStrings.get("store_profile", lang),
                             modifier = Modifier.border(
                                 1.dp,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-                                RoundedCornerShape(14.dp)
+                                RoundedCornerShape(10.dp)
                             )
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
 
                     if (storeProfile.showStoreNameOnReceipt && storeProfile.storeName.isNotBlank()) {
                         Text(
                             text = storeProfile.storeName,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp,
+                            fontSize = 15.5.sp,
+                            lineHeight = 18.sp,
                             color = EmeraldGreenDark,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
                     }
 
-                    if (storeProfile.showCashierNameOnReceipt && storeProfile.ownerName.isNotBlank()) {
+                    val showCashier = storeProfile.showCashierNameOnReceipt && storeProfile.ownerName.isNotBlank()
+                    val showPhone = storeProfile.showStorePhoneOnReceipt && storeProfile.phone.isNotBlank()
+                    if (showCashier || showPhone) {
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
                         Text(
-                            text = "${LakuStrings.get("cashier_label", lang)}: ${storeProfile.ownerName}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = buildAnnotatedString {
+                                if (showCashier) {
+                                    withStyle(SpanStyle(color = mutedColor)) {
+                                        append("${LakuStrings.get("cashier_label", lang)}: ${storeProfile.ownerName}")
+                                    }
+                                }
+                                if (showCashier && showPhone) {
+                                    withStyle(SpanStyle(color = mutedColor)) {
+                                        append("  •  ")
+                                    }
+                                }
+                                if (showPhone) {
+                                    withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.SemiBold)) {
+                                        append("WA: ${storeProfile.phone}")
+                                    }
+                                }
+                            },
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (storeProfile.showOperatingHoursOnReceipt && storeProfile.operatingHours.isNotBlank()) {
+                        Text(
+                            text = "${LakuStrings.get("hours_label", lang)}: ${storeProfile.operatingHours}",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = EmeraldGreenPrimary,
+                            textAlign = TextAlign.Center
                         )
                     }
 
                     if (storeProfile.showStoreAddressOnReceipt && storeProfile.address.isNotBlank()) {
                         Text(
                             text = storeProfile.address,
-                            fontSize = 12.sp,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
                             textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    if (storeProfile.showStorePhoneOnReceipt && storeProfile.phone.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "WA: ${storeProfile.phone}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    if (storeProfile.showOperatingHoursOnReceipt && storeProfile.operatingHours.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${LakuStrings.get("hours_label", lang)}: ${storeProfile.operatingHours}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = EmeraldGreenPrimary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Transaction Metadata
+                    // Compact Transaction Metadata
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(LakuStrings.get("receipt_no", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(transaction.transactionCode, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(LakuStrings.get("receipt_no", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(transaction.transactionCode, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(LakuStrings.get("receipt_date", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(FormatUtils.formatDateTime(transaction.timestamp, lang), fontSize = 12.sp)
+                        Text(LakuStrings.get("receipt_date", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(FormatUtils.formatDateTime(transaction.timestamp, lang), fontSize = 11.sp, lineHeight = 14.sp)
                     }
 
                     if (storeProfile.showCustomerNameOnReceipt && transaction.customerName.isNotBlank()) {
@@ -247,8 +413,8 @@ fun ReceiptScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(LakuStrings.get("receipt_customer", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(transaction.customerName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(LakuStrings.get("receipt_customer", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(transaction.customerName, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -257,35 +423,37 @@ fun ReceiptScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(LakuStrings.get("receipt_phone", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(transaction.customerPhone, fontSize = 12.sp)
+                            Text(LakuStrings.get("receipt_phone", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(transaction.customerPhone, fontSize = 11.sp, lineHeight = 14.sp)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(5.dp))
 
                     // Items Header
                     Text(
                         text = LakuStrings.get("receipt_items_header", lang),
-                        fontSize = 12.sp,
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     transaction.items.forEach { item ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
+                                .padding(vertical = 2.dp)
                         ) {
                             Text(
                                 text = item.productName,
-                                fontSize = 13.sp,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -295,28 +463,30 @@ fun ReceiptScreen(
                             ) {
                                 Text(
                                     text = "${FormatUtils.formatQty(item.quantity, item.unit)} x ${FormatUtils.formatRupiah(item.sellingPrice)}",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     text = FormatUtils.formatRupiah(item.subtotal),
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
+                    HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(5.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(LakuStrings.get("subtotal", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(FormatUtils.formatRupiah(transaction.subtotal), fontSize = 12.sp)
+                        Text(LakuStrings.get("subtotal", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(FormatUtils.formatRupiah(transaction.subtotal), fontSize = 11.sp, lineHeight = 14.sp)
                     }
 
                     if (transaction.discount > 0) {
@@ -324,8 +494,8 @@ fun ReceiptScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(LakuStrings.get("discount", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            Text("- ${FormatUtils.formatRupiah(transaction.discount)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            Text(LakuStrings.get("discount", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.error)
+                            Text("- ${FormatUtils.formatRupiah(transaction.discount)}", fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.error)
                         }
                     }
 
@@ -335,14 +505,14 @@ fun ReceiptScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             val ppnLabel = if (transaction.ppnRate > 0) "${LakuStrings.get("ppn_label", lang)} (${transaction.ppnRate.toInt()}%)" else LakuStrings.get("ppn_label", lang)
-                            Text(ppnLabel, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("+ ${FormatUtils.formatRupiah(transaction.ppnAmount)}", fontSize = 12.sp)
+                            Text(ppnLabel, fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("+ ${FormatUtils.formatRupiah(transaction.ppnAmount)}", fontSize = 11.sp, lineHeight = 14.sp)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(thickness = 2.dp, color = EmeraldGreenPrimary)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
+                    HorizontalDivider(thickness = 1.5.dp, color = EmeraldGreenPrimary)
+                    Spacer(modifier = Modifier.height(5.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -351,26 +521,26 @@ fun ReceiptScreen(
                     ) {
                         Text(
                             text = LakuStrings.get("receipt_total", lang),
-                            fontSize = 16.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = EmeraldGreenDark
                         )
                         Text(
                             text = FormatUtils.formatRupiah(transaction.total),
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = EmeraldGreenDark
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(LakuStrings.get("receipt_method", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(LakuStrings.translatePaymentMethod(transaction.paymentMethod, lang), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(LakuStrings.get("receipt_method", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(LakuStrings.translatePaymentMethod(transaction.paymentMethod, lang), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
 
                     if (transaction.paymentMethod == "Tunai") {
@@ -378,50 +548,51 @@ fun ReceiptScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(LakuStrings.get("receipt_cash_received", lang), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(FormatUtils.formatRupiah(transaction.cashReceived), fontSize = 12.sp)
+                            Text(LakuStrings.get("receipt_cash_received", lang), fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(FormatUtils.formatRupiah(transaction.cashReceived), fontSize = 11.sp, lineHeight = 14.sp)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(LakuStrings.get("change", lang), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(FormatUtils.formatRupiah(transaction.changeAmount), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EmeraldGreenDark)
+                            Text(LakuStrings.get("change", lang), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(FormatUtils.formatRupiah(transaction.changeAmount), fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, color = EmeraldGreenDark)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         color = if (transaction.isPaid) StatusPaid.copy(alpha = 0.12f) else StatusDebt.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = if (transaction.isPaid) LakuStrings.get("paid_badge", lang) else LakuStrings.get("debt_badge_full", lang),
                             color = if (transaction.isPaid) StatusPaid else StatusDebt,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            fontSize = 10.5.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    HorizontalDivider(thickness = 0.8.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(5.dp))
 
                     if (storeProfile.receiptNotes.isNotBlank()) {
                         Text(
                             text = storeProfile.receiptNotes,
-                            fontSize = 12.sp,
+                            fontSize = 10.5.sp,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 16.sp
+                            lineHeight = 13.sp
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "${LakuStrings.get("app_title", lang)} • ${LakuStrings.get("version", lang)}",
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
                         color = MaterialTheme.colorScheme.outline,
                         fontWeight = FontWeight.Medium
                     )
@@ -431,23 +602,23 @@ fun ReceiptScreen(
             if (!transaction.paymentProofUri.isNullOrBlank()) {
                 val proofFile = File(transaction.paymentProofUri)
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showProofDialog = true }
-                            .padding(14.dp),
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(60.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(EmeraldGreenPrimary.copy(alpha = 0.1f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -466,32 +637,35 @@ fun ReceiptScreen(
                             Text(
                                 text = LakuStrings.get("payment_proof_dialog_title", lang),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 color = EmeraldGreenDark
                             )
                             Text(
                                 text = LakuStrings.translatePaymentMethod(transaction.paymentMethod, lang),
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
                         OutlinedButton(
                             onClick = { showProofDialog = true },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, EmeraldGreenPrimary),
-                            modifier = Modifier.testTag("receipt_view_proof_button")
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("receipt_view_proof_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Image,
                                 contentDescription = null,
                                 tint = EmeraldGreenDark,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = LakuStrings.get("view_payment_proof", lang),
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldGreenDark
                             )
@@ -499,118 +673,6 @@ fun ReceiptScreen(
                     }
                 }
             }
-
-            // Receipt Actions Card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = LakuStrings.get("receipt_actions", lang),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = EmeraldGreenDark
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (storeProfile.printerAddress.isNotBlank() && BluetoothPrinterHelper.hasBluetoothPermission(context)) {
-                                    scope.launch {
-                                        val printed = BluetoothPrinterHelper.printRawText(
-                                            context = context,
-                                            printerAddress = storeProfile.printerAddress,
-                                            content = receiptText
-                                        )
-                                        if (printed) {
-                                            Toast.makeText(context, LakuStrings.get("test_print_success", lang), Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, LakuStrings.get("test_print_failed", lang), Toast.LENGTH_SHORT).show()
-                                            ReceiptExportHelper.printReceipt(context, transaction, storeProfile)
-                                        }
-                                    }
-                                } else {
-                                    ReceiptExportHelper.printReceipt(context, transaction, storeProfile)
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenDark),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                                .testTag("receipt_print_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Print,
-                                contentDescription = LakuStrings.get("print_btn", lang),
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = LakuStrings.get("print_btn", lang),
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                fontSize = 14.sp
-                            )
-                        }
-
-                        Button(
-                            onClick = { showShareBottomSheet = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                                .testTag("receipt_share_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = LakuStrings.get("share_btn", lang),
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = LakuStrings.get("share_btn", lang),
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = onNewTransaction,
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("receipt_new_transaction_button")
-            ) {
-                Icon(imageVector = Icons.Default.ShoppingCart, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = LakuStrings.get("new_transaction", lang),
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    fontSize = 15.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 

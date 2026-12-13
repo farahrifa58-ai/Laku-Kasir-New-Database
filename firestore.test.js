@@ -70,6 +70,7 @@ function validProduct(userId, syncId) {
     supplierName: "PT Kopi Nusantara Roastery",
     supplierPhone: "081234567801",
     imageKey: "res:img_cafe_kopi_susu",
+    displayOrder: 0,
     clientCreatedAt: Date.now() - 5000,
     createdAt: now,
     updatedAt: now,
@@ -236,8 +237,16 @@ test("Products: create, stock update, full update, list, delete, and ghost-field
   );
   await assertSucceeds(
     prodRef.update({
+      displayOrder: 3,
+      updatedAt: new Date(Date.now() - 750),
+    })
+  );
+  await assertSucceeds(
+    prodRef.update({
       name: "Es Kopi Aren Spesial",
       sellingPrice: 19000,
+      imageKey: "data:image/jpeg;base64," + "A".repeat(4096),
+      displayOrder: 1,
       updatedAt: new Date(Date.now() - 500),
     })
   );

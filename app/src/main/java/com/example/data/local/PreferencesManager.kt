@@ -2,6 +2,9 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.model.CashDrawerCalculator
+import com.example.data.model.CashDrawerDayRecord
+import com.example.data.model.CashDrawerRevision
 import com.example.data.model.Categories
 import com.example.data.model.StoreProfile
 import com.example.util.FormatUtils
@@ -9,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 
 class PreferencesManager(context: Context) {
@@ -27,6 +31,9 @@ class PreferencesManager(context: Context) {
 
     private val _customUnits = MutableStateFlow(loadStringList("custom_product_units"))
     val customUnits: StateFlow<List<String>> = _customUnits.asStateFlow()
+
+    private val _todayCashDrawer = MutableStateFlow(loadTodayCashDrawer())
+    val todayCashDrawer: StateFlow<CashDrawerDayRecord> = _todayCashDrawer.asStateFlow()
 
     private fun applyKasirDefaultsV2MigrationIfNeeded() {
         if (!prefs.getBoolean("kasir_defaults_v2_applied", false)) {
@@ -147,7 +154,9 @@ class PreferencesManager(context: Context) {
             kasirShowProducts = prefs.getBoolean("kasir_show_products", false),
             kasirShowDashboard = prefs.getBoolean("kasir_show_dashboard", false),
             kasirShowExpenses = prefs.getBoolean("kasir_show_expenses", false),
-            showSupplierSectionInProductForm = prefs.getBoolean("show_supplier_section_in_product_form", true)
+            showSupplierSectionInProductForm = prefs.getBoolean("show_supplier_section_in_product_form", true),
+            transactionSoundEnabled = prefs.getBoolean("transaction_sound_enabled", true),
+            transactionSoundPreset = prefs.getString("transaction_sound_preset", "mesin_kasir") ?: "mesin_kasir"
         )
     }
 
@@ -189,6 +198,8 @@ class PreferencesManager(context: Context) {
             .putBoolean("kasir_show_dashboard", profile.kasirShowDashboard)
             .putBoolean("kasir_show_expenses", profile.kasirShowExpenses)
             .putBoolean("show_supplier_section_in_product_form", profile.showSupplierSectionInProductForm)
+            .putBoolean("transaction_sound_enabled", profile.transactionSoundEnabled)
+            .putString("transaction_sound_preset", profile.transactionSoundPreset)
             .apply()
         _storeProfile.value = profile
     }
@@ -211,6 +222,14 @@ class PreferencesManager(context: Context) {
 
     fun setUserMode(mode: String) {
         saveStoreProfile(_storeProfile.value.copy(userMode = if (mode == "kasir") "kasir" else "owner"))
+    }
+
+    fun setTransactionSoundEnabled(enabled: Boolean) {
+        saveStoreProfile(_storeProfile.value.copy(transactionSoundEnabled = enabled))
+    }
+
+    fun setTransactionSoundPreset(presetKey: String) {
+        saveStoreProfile(_storeProfile.value.copy(transactionSoundPreset = presetKey))
     }
 
     fun hasSeededCafeSamples(): Boolean {
@@ -273,6 +292,97 @@ class PreferencesManager(context: Context) {
         }
     }
 
+    private fun loadAllCashDrawerRecordsMap(): LinkedHashMap<String, CashDrawerDayRecord> {
+        val raw = prefs.getString("cash_drawer_records_json", null) ?: return linkedMapOf()
+        val result = linkedMapOf<String, CashDrawerDayRecord>()
+        return try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val dateKey = obj.optString("dateKey", "").trim()
+                if (dateKey.isEmpty()) continue
+                val historyArr = obj.optJSONArray("history") ?: JSONArray()
+                val history = buildList {
+                    for (j in 0 until historyArr.length()) {
+                        val h = historyArr.optJSONObject(j) ?: continue
+                        add(
+                            CashDrawerRevision(
+                                timestamp = h.optLong("timestamp", 0L),
+                                previousAmount = h.optDouble("previousAmount", 0.0),
+                                newAmount = h.optDouble("newAmount", 0.0),
+                                note = h.optString("note", "")
+                            )
+                        )
+                    }
+                }
+                result[dateKey] = CashDrawerDayRecord(
+                    dateKey = dateKey,
+                    activeAmount = obj.optDouble("activeAmount", 0.0),
+                    note = obj.optString("note", ""),
+                    updatedAt = obj.optLong("updatedAt", 0L),
+                    history = history
+                )
+            }
+            result
+        } catch (_: Exception) {
+            linkedMapOf()
+        }
+    }
+
+    private fun saveAllCashDrawerRecordsMap(map: Map<String, CashDrawerDayRecord>) {
+        // Keep up to 90 most recent days to keep SharedPreferences lightweight
+        val trimmed = map.values.sortedByDescending { it.dateKey }.take(90)
+        val arr = cashDrawerRecordsToJsonArray(trimmed)
+        prefs.edit().putString("cash_drawer_records_json", arr.toString()).apply()
+    }
+
+    private fun loadTodayCashDrawer(): CashDrawerDayRecord {
+        val todayKey = CashDrawerCalculator.dateKeyFor()
+        return loadAllCashDrawerRecordsMap()[todayKey] ?: CashDrawerDayRecord(dateKey = todayKey)
+    }
+
+    fun refreshTodayCashDrawerIfNeeded() {
+        val todayKey = CashDrawerCalculator.dateKeyFor()
+        if (_todayCashDrawer.value.dateKey != todayKey) {
+            _todayCashDrawer.value = loadAllCashDrawerRecordsMap()[todayKey]
+                ?: CashDrawerDayRecord(dateKey = todayKey)
+        }
+    }
+
+    fun saveTodayCashDrawer(amount: Double, note: String): CashDrawerDayRecord {
+        val todayKey = CashDrawerCalculator.dateKeyFor()
+        val map = loadAllCashDrawerRecordsMap()
+        val updated = CashDrawerCalculator.recordOpeningChange(
+            existing = map[todayKey],
+            dateKey = todayKey,
+            newAmount = amount,
+            note = note
+        )
+        map[todayKey] = updated
+        saveAllCashDrawerRecordsMap(map)
+        _todayCashDrawer.value = updated
+        return updated
+    }
+
+    fun getAllCashDrawerRecords(): List<CashDrawerDayRecord> {
+        return loadAllCashDrawerRecordsMap().values.sortedByDescending { it.dateKey }
+    }
+
+    fun mergeRestoredCashDrawerRecords(records: List<CashDrawerDayRecord>) {
+        if (records.isEmpty()) return
+        val map = loadAllCashDrawerRecordsMap()
+        records.forEach { rec ->
+            if (rec.dateKey.isNotBlank()) {
+                val existing = map[rec.dateKey]
+                if (existing == null || rec.updatedAt >= existing.updatedAt) {
+                    map[rec.dateKey] = rec
+                }
+            }
+        }
+        saveAllCashDrawerRecordsMap(map)
+        _todayCashDrawer.value = loadTodayCashDrawer()
+    }
+
     companion object {
         fun hashPin(uid: String?, pin: String): String {
             val cleanPin = pin.trim()
@@ -289,6 +399,66 @@ class PreferencesManager(context: Context) {
             if (candidate == storedHash) return true
             // Fallback check in case PIN was hashed before sign-in
             return hashPin("laku_kasir", rawPin) == storedHash
+        }
+
+        fun cashDrawerRecordsToJsonArray(records: List<CashDrawerDayRecord>): JSONArray {
+            val arr = JSONArray()
+            records.forEach { rec ->
+                val obj = JSONObject().apply {
+                    put("dateKey", rec.dateKey)
+                    put("activeAmount", rec.activeAmount)
+                    put("note", rec.note)
+                    put("updatedAt", rec.updatedAt)
+                    val hArr = JSONArray()
+                    rec.history.forEach { h ->
+                        hArr.put(
+                            JSONObject().apply {
+                                put("timestamp", h.timestamp)
+                                put("previousAmount", h.previousAmount)
+                                put("newAmount", h.newAmount)
+                                put("note", h.note)
+                            }
+                        )
+                    }
+                    put("history", hArr)
+                }
+                arr.put(obj)
+            }
+            return arr
+        }
+
+        fun cashDrawerRecordsFromJsonArray(arr: JSONArray?): List<CashDrawerDayRecord> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val dateKey = obj.optString("dateKey", "").trim()
+                    if (dateKey.isEmpty()) continue
+                    val historyArr = obj.optJSONArray("history") ?: JSONArray()
+                    val history = buildList {
+                        for (j in 0 until historyArr.length()) {
+                            val h = historyArr.optJSONObject(j) ?: continue
+                            add(
+                                CashDrawerRevision(
+                                    timestamp = h.optLong("timestamp", 0L),
+                                    previousAmount = h.optDouble("previousAmount", 0.0),
+                                    newAmount = h.optDouble("newAmount", 0.0),
+                                    note = h.optString("note", "")
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        CashDrawerDayRecord(
+                            dateKey = dateKey,
+                            activeAmount = obj.optDouble("activeAmount", 0.0),
+                            note = obj.optString("note", ""),
+                            updatedAt = obj.optLong("updatedAt", 0L),
+                            history = history
+                        )
+                    )
+                }
+            }
         }
     }
 }

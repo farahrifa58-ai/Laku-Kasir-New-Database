@@ -87,4 +87,72 @@ class ImageUtilsTest {
         assertEquals(800, landscapeRight.width)
         assertEquals(800, landscapeRight.height)
     }
+
+    @Test
+    fun `zoom out allows 3 steps down to 0_25x and places shrunk photo inside square`() {
+        assertEquals(0.25f, ImageUtils.MIN_PHOTO_ZOOM, 0.001f)
+        assertEquals(0.25f, ImageUtils.PHOTO_ZOOM_STEP, 0.001f)
+        // 3 steps below 1.0f: 0.75f, 0.50f, 0.25f
+        val afterThreeZoomOuts = 1.0f - ImageUtils.PHOTO_ZOOM_STEP * 3f
+        assertEquals(ImageUtils.MIN_PHOTO_ZOOM, afterThreeZoomOuts, 0.001f)
+
+        val (maxX, maxY) = ImageUtils.computeMaxOffsets(
+            bitmapWidth = 1000,
+            bitmapHeight = 1000,
+            viewportWidth = 400f,
+            viewportHeight = 400f,
+            zoom = 0.25f
+        )
+        assertEquals(150f, maxX, 0.01f)
+        assertEquals(150f, maxY, 0.01f)
+
+        // Centered 25% placement in 1000x1000 output -> 250x250 centered at [375..625]
+        val centered = ImageUtils.computeImagePlacement(
+            bitmapWidth = 1000,
+            bitmapHeight = 1000,
+            viewportWidth = 400f,
+            viewportHeight = 400f,
+            zoom = 0.25f,
+            offsetX = 0f,
+            offsetY = 0f,
+            outputWidth = 1000,
+            outputHeight = 1000
+        )
+        assertEquals(375f, centered.left, 0.5f)
+        assertEquals(375f, centered.top, 0.5f)
+        assertEquals(625f, centered.right, 0.5f)
+        assertEquals(625f, centered.bottom, 0.5f)
+
+        // Dragged fully bottom-right -> [750..1000]
+        val bottomRight = ImageUtils.computeImagePlacement(
+            bitmapWidth = 1000,
+            bitmapHeight = 1000,
+            viewportWidth = 400f,
+            viewportHeight = 400f,
+            zoom = 0.25f,
+            offsetX = 999f,
+            offsetY = 999f,
+            outputWidth = 1000,
+            outputHeight = 1000
+        )
+        assertEquals(750f, bottomRight.left, 0.5f)
+        assertEquals(750f, bottomRight.top, 0.5f)
+        assertEquals(1000f, bottomRight.right, 0.5f)
+        assertEquals(1000f, bottomRight.bottom, 0.5f)
+    }
+
+    @Test
+    fun `cloud image digest and base64 extraction work consistently`() {
+        val sampleDataUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/"
+        assertEquals("/9j/4AAQSkZJRgABAQAAAQABAAD/", ImageUtils.extractBase64Payload(sampleDataUrl))
+        assertEquals(null, ImageUtils.extractBase64Payload("res:img_cafe_kopi_susu"))
+        assertEquals(null, ImageUtils.extractBase64Payload("data:image/jpeg;base64,"))
+
+        val d1 = ImageUtils.cloudImageDigest(sampleDataUrl)
+        val d2 = ImageUtils.cloudImageDigest(sampleDataUrl)
+        val d3 = ImageUtils.cloudImageDigest(sampleDataUrl + "A")
+        assertEquals(12, d1.length)
+        assertEquals(d1, d2)
+        assertEquals(true, d1 != d3)
+    }
 }

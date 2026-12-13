@@ -10,6 +10,8 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.data.local.AppDatabase
+import com.example.data.local.PreferencesManager
+import com.example.data.model.CashDrawerDayRecord
 import com.example.data.model.Expense
 import com.example.data.model.Product
 import com.example.data.model.StoreProfile
@@ -34,7 +36,8 @@ object BackupRestoreHelper {
         storeProfile: StoreProfile,
         products: List<Product>,
         transactions: List<Transaction>,
-        expenses: List<Expense>
+        expenses: List<Expense>,
+        cashDrawerRecords: List<CashDrawerDayRecord> = emptyList()
     ): File? = withContext(Dispatchers.IO) {
         try {
             val root = JSONObject()
@@ -132,6 +135,9 @@ object BackupRestoreHelper {
                 expArr.put(eObj)
             }
             root.put("expenses", expArr)
+
+            // Cash Drawer Records
+            root.put("cashDrawerRecords", PreferencesManager.cashDrawerRecordsToJsonArray(cashDrawerRecords))
 
             val timeStr = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
             val filename = "LakuKasir_Backup_$timeStr.json"
@@ -282,6 +288,7 @@ object BackupRestoreHelper {
         uri: Uri,
         currentProfile: StoreProfile? = null,
         onProfileRestored: ((StoreProfile) -> Unit)? = null,
+        onCashDrawerRestored: ((List<CashDrawerDayRecord>) -> Unit)? = null,
         onSuccess: (productsCount: Int, transactionsCount: Int) -> Unit,
         onError: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
@@ -394,6 +401,15 @@ object BackupRestoreHelper {
                     note = e.optString("note", "")
                 )
                 db.expenseDao().insert(expense)
+            }
+
+            // Restore cash drawer records if present
+            val drawerArr = root.optJSONArray("cashDrawerRecords")
+            val restoredDrawerRecords = PreferencesManager.cashDrawerRecordsFromJsonArray(drawerArr)
+            if (restoredDrawerRecords.isNotEmpty() && onCashDrawerRestored != null) {
+                withContext(Dispatchers.Main) {
+                    onCashDrawerRestored(restoredDrawerRecords)
+                }
             }
 
             withContext(Dispatchers.Main) {

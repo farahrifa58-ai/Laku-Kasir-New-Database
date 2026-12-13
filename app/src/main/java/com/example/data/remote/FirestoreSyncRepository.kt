@@ -8,6 +8,7 @@ import com.example.data.model.Product
 import com.example.data.model.StoreProfile
 import com.example.data.model.Transaction
 import com.example.data.model.TransactionItem
+import com.example.util.ImageUtils
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -98,6 +99,7 @@ data class CloudProduct(
     val supplierName: String = "",
     val supplierPhone: String = "",
     val imageKey: String = "",
+    val displayOrder: Int? = null,
     val clientCreatedAt: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -422,9 +424,7 @@ class FirestoreSyncRepository(
             val docRef = db.collection("users").document(uid).collection("products").document(syncId)
             docPath = docRef.path
 
-            val cloudImageKey = product.imageUri
-                ?.takeIf { it.startsWith("res:") }
-                ?.take(150)
+            val cloudImageKey = ImageUtils.encodeProductImageForCloudSync(product.imageUri)
 
             val updatePayload = mutableMapOf<String, Any>(
                 "name" to product.name.trim().ifBlank { "Produk" }.take(150),
@@ -438,7 +438,8 @@ class FirestoreSyncRepository(
                 "minStockAlert" to product.minStockAlert.coerceAtLeast(0.0),
                 "supplierName" to product.supplierName.trim().take(120),
                 "supplierPhone" to product.supplierPhone.trim().take(40),
-                "imageKey" to (cloudImageKey ?: ""),
+                "imageKey" to cloudImageKey,
+                "displayOrder" to product.displayOrder,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
@@ -459,6 +460,28 @@ class FirestoreSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProductOrder(syncId: String, displayOrder: Int): Result<Unit> {
+        val safeId = sanitizeSyncId(syncId)
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/products/$safeId"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("products").document(safeId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "displayOrder" to displayOrder,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).awaitWithTimeout()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

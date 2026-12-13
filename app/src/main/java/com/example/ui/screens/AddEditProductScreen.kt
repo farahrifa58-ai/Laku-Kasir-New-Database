@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1501,15 +1502,19 @@ fun AddEditProductScreen(
                     repositionBitmap = null
                 }
             },
-            onConfirmCrop = { cropBox ->
+            onConfirmTransform = { zoom, offsetX, offsetY, viewportW, viewportH ->
                 if (!isSavingCroppedPhoto) {
                     isSavingCroppedPhoto = true
                     coroutineScope.launch {
                         val savedPath = withContext(Dispatchers.IO) {
-                            ImageUtils.saveCroppedBitmapToInternalStorage(
+                            ImageUtils.savePositionedBitmapToInternalStorage(
                                 context = context,
                                 sourceBitmap = activeBitmap,
-                                cropBox = cropBox,
+                                viewportWidth = viewportW,
+                                viewportHeight = viewportH,
+                                zoom = zoom,
+                                offsetX = offsetX,
+                                offsetY = offsetY,
                                 filenamePrefix = "prod"
                             )
                         }
@@ -1607,7 +1612,7 @@ private fun ProductPhotoRepositionDialog(
     lang: String,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onConfirmCrop: (com.example.util.CropBox) -> Unit
+    onConfirmTransform: (zoom: Float, offsetX: Float, offsetY: Float, viewportWidth: Float, viewportHeight: Float) -> Unit
 ) {
     var zoom by remember(bitmap) { mutableFloatStateOf(1f) }
     var offsetX by remember(bitmap) { mutableFloatStateOf(0f) }
@@ -1619,7 +1624,7 @@ private fun ProductPhotoRepositionDialog(
     val density = LocalDensity.current
 
     fun applyZoomAndClamp(newZoomRaw: Float) {
-        val clampedZoom = newZoomRaw.coerceIn(1f, 3f)
+        val clampedZoom = newZoomRaw.coerceIn(ImageUtils.MIN_PHOTO_ZOOM, ImageUtils.MAX_PHOTO_ZOOM)
         val (maxX, maxY) = ImageUtils.computeMaxOffsets(
             bitmapWidth = bitmap.width,
             bitmapHeight = bitmap.height,
@@ -1686,12 +1691,15 @@ private fun ProductPhotoRepositionDialog(
                         .fillMaxWidth()
                         .aspectRatio(ImageUtils.PRODUCT_CARD_ASPECT_RATIO)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF101412))
+                        .background(Color.White)
                         .border(2.dp, EmeraldGreenPrimary, RoundedCornerShape(14.dp))
                         .pointerInput(bitmap, viewportWidthPx, viewportHeightPx) {
                             detectTransformGestures { _, pan, zoomChange, _ ->
                                 if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return@detectTransformGestures
-                                val nextZoom = (currentZoom * zoomChange).coerceIn(1f, 3f)
+                                val nextZoom = (currentZoom * zoomChange).coerceIn(
+                                    ImageUtils.MIN_PHOTO_ZOOM,
+                                    ImageUtils.MAX_PHOTO_ZOOM
+                                )
                                 val (maxX, maxY) = ImageUtils.computeMaxOffsets(
                                     bitmapWidth = bitmap.width,
                                     bitmapHeight = bitmap.height,
@@ -1735,32 +1743,17 @@ private fun ProductPhotoRepositionDialog(
                     )
 
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val lineColor = Color.White.copy(alpha = 0.25f)
+                        val shadowColor = Color.Black.copy(alpha = 0.12f)
+                        val lineColor = Color.White.copy(alpha = 0.35f)
                         val stroke = 1.dp.toPx()
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(size.width / 3f, 0f),
-                            end = Offset(size.width / 3f, size.height),
-                            strokeWidth = stroke
-                        )
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(size.width * 2f / 3f, 0f),
-                            end = Offset(size.width * 2f / 3f, size.height),
-                            strokeWidth = stroke
-                        )
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(0f, size.height / 3f),
-                            end = Offset(size.width, size.height / 3f),
-                            strokeWidth = stroke
-                        )
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(0f, size.height * 2f / 3f),
-                            end = Offset(size.width, size.height * 2f / 3f),
-                            strokeWidth = stroke
-                        )
+                        listOf(size.width / 3f, size.width * 2f / 3f).forEach { x ->
+                            drawLine(shadowColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke * 1.4f)
+                            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
+                        }
+                        listOf(size.height / 3f, size.height * 2f / 3f).forEach { y ->
+                            drawLine(shadowColor, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke * 1.4f)
+                            drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                        }
                     }
 
                     Surface(
@@ -1789,29 +1782,50 @@ private fun ProductPhotoRepositionDialog(
                             )
                         }
                     }
+
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.55f)
+                    ) {
+                        Text(
+                            text = "${(zoom * 100f).roundToInt()}%",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
-                // Zoom controls & Reset
+                // Zoom controls (- 3x below 100% down to 25%, Slider, +, Reset)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
-                        onClick = { applyZoomAndClamp(zoom - 0.25f) },
-                        enabled = !isSaving && zoom > 1.01f,
+                        onClick = { applyZoomAndClamp(zoom - ImageUtils.PHOTO_ZOOM_STEP) },
+                        enabled = !isSaving && zoom > ImageUtils.MIN_PHOTO_ZOOM + 0.01f,
                         modifier = Modifier.testTag("photo_zoom_out_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Remove,
-                            contentDescription = "Zoom out"
+                            contentDescription = "Zoom out",
+                            tint = if (!isSaving && zoom > ImageUtils.MIN_PHOTO_ZOOM + 0.01f) {
+                                EmeraldGreenPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            }
                         )
                     }
 
                     Slider(
                         value = zoom,
                         onValueChange = { applyZoomAndClamp(it) },
-                        valueRange = 1f..3f,
+                        valueRange = ImageUtils.MIN_PHOTO_ZOOM..ImageUtils.MAX_PHOTO_ZOOM,
                         enabled = !isSaving,
                         colors = SliderDefaults.colors(
                             thumbColor = EmeraldGreenPrimary,
@@ -1823,13 +1837,18 @@ private fun ProductPhotoRepositionDialog(
                     )
 
                     IconButton(
-                        onClick = { applyZoomAndClamp(zoom + 0.25f) },
-                        enabled = !isSaving && zoom < 2.99f,
+                        onClick = { applyZoomAndClamp(zoom + ImageUtils.PHOTO_ZOOM_STEP) },
+                        enabled = !isSaving && zoom < ImageUtils.MAX_PHOTO_ZOOM - 0.01f,
                         modifier = Modifier.testTag("photo_zoom_in_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "Zoom in"
+                            contentDescription = "Zoom in",
+                            tint = if (!isSaving && zoom < ImageUtils.MAX_PHOTO_ZOOM - 0.01f) {
+                                EmeraldGreenPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            }
                         )
                     }
 
@@ -1854,41 +1873,37 @@ private fun ProductPhotoRepositionDialog(
                 // Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = !isSaving,
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.85f)
                             .heightIn(min = 48.dp)
                             .testTag("photo_reposition_cancel_button")
                     ) {
                         Text(
                             text = LakuStrings.get("cancel", lang),
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     Button(
                         onClick = {
-                            val cropBox = ImageUtils.computeCropBox(
-                                bitmapWidth = bitmap.width,
-                                bitmapHeight = bitmap.height,
-                                viewportWidth = viewportWidthPx,
-                                viewportHeight = viewportHeightPx,
-                                zoom = zoom,
-                                offsetX = offsetX,
-                                offsetY = offsetY
-                            )
-                            onConfirmCrop(cropBox)
+                            onConfirmTransform(zoom, offsetX, offsetY, viewportWidthPx, viewportHeightPx)
                         },
                         enabled = !isSaving && viewportWidthPx > 0f && viewportHeightPx > 0f,
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenPrimary),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .weight(1.4f)
+                            .weight(1.55f)
                             .heightIn(min = 48.dp)
                             .testTag("photo_reposition_confirm_button")
                     ) {
@@ -1903,14 +1918,16 @@ private fun ProductPhotoRepositionDialog(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = LakuStrings.get("apply_photo_position", lang),
                                 color = Color.White,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

@@ -17,6 +17,7 @@ import com.example.data.local.ExpenseDao
 import com.example.data.local.PreferencesManager
 import com.example.data.local.ProductDao
 import com.example.data.local.TransactionDao
+import com.example.data.model.CashDrawerDayRecord
 import com.example.data.model.Expense
 import com.example.data.model.Product
 import com.example.data.model.StoreProfile
@@ -28,14 +29,19 @@ import com.example.data.remote.CloudStoreSettings
 import com.example.data.remote.CloudTransaction
 import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.SyncState
+import com.example.util.CashSoundNotifier
 import com.example.util.FormatUtils
 import com.example.util.ImageUtils
 import com.example.util.LicenseManager
+import com.example.util.TransactionAlertCoordinator
+import com.example.service.TransactionMonitorService
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +51,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,6 +95,7 @@ class LakuKasirViewModel(
     val storeProfile: StateFlow<StoreProfile> = prefsManager.storeProfile
     val customCategories: StateFlow<List<String>> = prefsManager.customCategories
     val customUnits: StateFlow<List<String>> = prefsManager.customUnits
+    val todayCashDrawer: StateFlow<CashDrawerDayRecord> = prefsManager.todayCashDrawer
 
     val isProLicense: StateFlow<Boolean> = LicenseManager.isProFlow
 
@@ -168,10 +176,18 @@ class LakuKasirViewModel(
     // Period filter for Dashboard: "today", "week", "month", "all"
     val dashboardPeriod = MutableStateFlow("today")
 
+    // Real-time incoming transaction alert banner stream (shared across ViewModel & TransactionMonitorService)
+    val incomingTransactionAlerts: SharedFlow<Transaction> = TransactionAlertCoordinator.incomingEvents
+
     private var syncJobsStarted = false
     private val syncJobs = mutableListOf<Job>()
     private val syncFlushMutex = Mutex()
+    private val reorderMutex = Mutex()
+    private var pendingOrderSyncJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var hasCompletedInitialTxServerSync = false
+    private var hasBackfilledProductMetadata = false
+    private val notifiedTxSyncIds = HashSet<String>()
 
     init {
         registerConnectivityObserver()
@@ -504,6 +520,8 @@ class LakuKasirViewModel(
         val localBySyncId = localList.associateBy { it.syncId }.toMutableMap()
         val cloudIds = HashSet<String>()
         var nextNewDisplayOrder = (localList.minOfOrNull { it.displayOrder } ?: 0) - 1
+        val isOwnerDevice = storeProfile.value.userMode != "kasir"
+        val backfillQueue = mutableListOf<Product>()
 
         for (cp in cloudItems) {
             cloudIds.add(cp.syncId)
@@ -518,9 +536,17 @@ class LakuKasirViewModel(
                 }
 
             val cloudUpdatedAt = cp.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-            val resolvedCloudImage = cp.imageKey.takeIf { it.isNotBlank() }
+            val materializedImage = ImageUtils.materializeCloudImageIfNeeded(
+                context = appContext,
+                syncId = cp.syncId,
+                imageKey = cp.imageKey,
+                existingImageUri = existing?.imageUri,
+                existingUpdatedAt = existing?.updatedAt ?: 0L,
+                cloudUpdatedAt = cloudUpdatedAt
+            )
 
             if (existing == null) {
+                val resolvedOrder = cp.displayOrder ?: nextNewDisplayOrder--
                 val newProd = Product(
                     name = cp.name,
                     category = cp.category,
@@ -533,12 +559,12 @@ class LakuKasirViewModel(
                     minStockAlert = cp.minStockAlert,
                     supplierName = cp.supplierName,
                     supplierPhone = cp.supplierPhone,
-                    imageUri = resolvedCloudImage,
+                    imageUri = materializedImage,
                     createdAt = cp.clientCreatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
                     syncId = cp.syncId,
                     updatedAt = cloudUpdatedAt,
                     isSynced = true,
-                    displayOrder = nextNewDisplayOrder--
+                    displayOrder = resolvedOrder
                 )
                 productDao.insert(newProd)
             } else if (!existing.isSynced && isFromServer) {
@@ -548,11 +574,7 @@ class LakuKasirViewModel(
                     productDao.update(toPush.copy(isSynced = true))
                 }
             } else {
-                val preservedImage = when {
-                    resolvedCloudImage != null -> resolvedCloudImage
-                    existing.imageUri?.startsWith("/") == true -> existing.imageUri
-                    else -> null
-                }
+                val resolvedOrder = cp.displayOrder ?: existing.displayOrder
                 val updated = existing.copy(
                     syncId = cp.syncId,
                     name = cp.name,
@@ -566,12 +588,24 @@ class LakuKasirViewModel(
                     minStockAlert = cp.minStockAlert,
                     supplierName = cp.supplierName,
                     supplierPhone = cp.supplierPhone,
-                    imageUri = preservedImage,
+                    imageUri = materializedImage,
                     updatedAt = cloudUpdatedAt,
-                    isSynced = true
+                    isSynced = true,
+                    displayOrder = resolvedOrder
                 )
                 if (updated != existing) {
                     productDao.update(updated)
+                }
+
+                if (isFromServer && existing.isSynced) {
+                    val hasLocalUserPhoto = existing.imageUri?.startsWith("/") == true &&
+                        !existing.imageUri.substringAfterLast('/').startsWith("cloud_") &&
+                        File(existing.imageUri).exists()
+                    val needsPhotoBackfill = cp.imageKey.isBlank() && hasLocalUserPhoto
+                    val needsOrderBackfill = isOwnerDevice && cp.displayOrder == null
+                    if (needsPhotoBackfill || needsOrderBackfill) {
+                        backfillQueue += updated
+                    }
                 }
             }
         }
@@ -579,7 +613,47 @@ class LakuKasirViewModel(
         if (isFromServer) {
             localList.forEach { localProd ->
                 if (localProd.isSynced && localProd.syncId.isNotBlank() && localProd.syncId !in cloudIds) {
+                    ImageUtils.deleteInternalImage(localProd.imageUri)
                     productDao.delete(localProd)
+                }
+            }
+
+            if (isOwnerDevice && !hasBackfilledProductMetadata) {
+                hasBackfilledProductMetadata = true
+                val latestLocal = productDao.getAllProductsOnce()
+                val hasDuplicateOrders = latestLocal.size > 1 &&
+                    latestLocal.map { it.displayOrder }.toSet().size < latestLocal.size
+
+                val toUpload = LinkedHashMap<String, Product>()
+                backfillQueue.forEach { p ->
+                    if (p.syncId.isNotBlank()) toUpload[p.syncId] = p
+                }
+
+                if (hasDuplicateOrders) {
+                    val now = System.currentTimeMillis()
+                    val normalized = latestLocal.mapIndexed { idx, prod ->
+                        if (prod.displayOrder != idx) {
+                            prod.copy(displayOrder = idx, updatedAt = now, isSynced = false).also { updated ->
+                                if (updated.syncId.isNotBlank()) toUpload[updated.syncId] = updated
+                            }
+                        } else {
+                            prod
+                        }
+                    }
+                    if (toUpload.isNotEmpty()) {
+                        productDao.updateAll(normalized)
+                    }
+                }
+
+                if (toUpload.isNotEmpty() && isNetworkAvailable()) {
+                    viewModelScope.launch {
+                        toUpload.values.forEach { prod ->
+                            if (syncRepository.upsertProduct(prod).isSuccess) {
+                                productDao.markSynced(prod.id)
+                            }
+                        }
+                        refreshPendingBackupCount()
+                    }
                 }
             }
         }
@@ -589,12 +663,14 @@ class LakuKasirViewModel(
         val localList = transactionDao.getAllTransactionsOnce()
         val localBySyncId = localList.associateBy { it.syncId }
         val cloudIds = HashSet<String>()
+        val newlySyncedTransactions = mutableListOf<Transaction>()
+        val nowMs = System.currentTimeMillis()
 
         for (ct in cloudItems) {
             cloudIds.add(ct.syncId)
             if (prefsManager.isPendingDelete("tx", ct.syncId)) continue
             val existing = localBySyncId[ct.syncId]
-            val cloudUpdatedAt = ct.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            val cloudUpdatedAt = ct.updatedAt?.toDate()?.time ?: nowMs
             val itemsJson = FirestoreSyncRepository.itemsMapsToJsonString(ct.items)
 
             if (existing == null) {
@@ -619,33 +695,50 @@ class LakuKasirViewModel(
                     updatedAt = cloudUpdatedAt,
                     isSynced = true
                 )
-                transactionDao.insert(newTx)
-            } else if (!existing.isSynced && isFromServer) {
-                if (syncRepository.markTransactionPaid(existing.syncId, existing.isPaid).isSuccess) {
-                    transactionDao.markSynced(existing.id)
+                val insertedId = transactionDao.insert(newTx)
+                val savedNewTx = newTx.copy(id = insertedId)
+                if (shouldNotifyIncomingTransaction(
+                        hasCompletedInitialSync = hasCompletedInitialTxServerSync,
+                        existingExists = false,
+                        isPendingDelete = false,
+                        txTimestamp = ct.txTimestamp,
+                        nowMillis = nowMs
+                    ) && notifiedTxSyncIds.add(ct.syncId) &&
+                    TransactionAlertCoordinator.tryClaimTransactionAlert(ct.syncId)
+                ) {
+                    newlySyncedTransactions += savedNewTx
+                } else {
+                    TransactionAlertCoordinator.markHandled(ct.syncId)
                 }
             } else {
-                val updated = existing.copy(
-                    transactionCode = ct.transactionCode,
-                    timestamp = ct.txTimestamp,
-                    subtotal = ct.subtotal,
-                    discount = ct.discount,
-                    discountNote = ct.discountNote,
-                    ppnRate = ct.ppnRate,
-                    ppnAmount = ct.ppnAmount,
-                    total = ct.total,
-                    paymentMethod = ct.paymentMethod,
-                    cashReceived = ct.cashReceived,
-                    changeAmount = ct.changeAmount,
-                    customerName = ct.customerName,
-                    customerPhone = ct.customerPhone,
-                    isPaid = ct.paid,
-                    itemsJson = itemsJson,
-                    updatedAt = cloudUpdatedAt,
-                    isSynced = true
-                )
-                if (updated != existing) {
-                    transactionDao.update(updated)
+                TransactionAlertCoordinator.markHandled(ct.syncId)
+                if (!existing.isSynced && isFromServer) {
+                    if (syncRepository.markTransactionPaid(existing.syncId, existing.isPaid).isSuccess) {
+                        transactionDao.markSynced(existing.id)
+                    }
+                } else {
+                    val updated = existing.copy(
+                        transactionCode = ct.transactionCode,
+                        timestamp = ct.txTimestamp,
+                        subtotal = ct.subtotal,
+                        discount = ct.discount,
+                        discountNote = ct.discountNote,
+                        ppnRate = ct.ppnRate,
+                        ppnAmount = ct.ppnAmount,
+                        total = ct.total,
+                        paymentMethod = ct.paymentMethod,
+                        cashReceived = ct.cashReceived,
+                        changeAmount = ct.changeAmount,
+                        customerName = ct.customerName,
+                        customerPhone = ct.customerPhone,
+                        isPaid = ct.paid,
+                        itemsJson = itemsJson,
+                        updatedAt = cloudUpdatedAt,
+                        isSynced = true
+                    )
+                    if (updated != existing) {
+                        transactionDao.update(updated)
+                    }
                 }
             }
         }
@@ -657,6 +750,21 @@ class LakuKasirViewModel(
                     transactionDao.delete(localTx)
                 }
             }
+            if (!hasCompletedInitialTxServerSync) {
+                hasCompletedInitialTxServerSync = true
+            }
+        }
+
+        if (newlySyncedTransactions.isNotEmpty()) {
+            val latestTx = newlySyncedTransactions.maxByOrNull { it.timestamp } ?: newlySyncedTransactions.first()
+            val profile = storeProfile.value
+            TransactionAlertCoordinator.dispatchIncomingTransactionAlert(
+                context = appContext,
+                tx = latestTx,
+                soundEnabled = profile.transactionSoundEnabled,
+                presetKey = profile.transactionSoundPreset,
+                lang = profile.language
+            )
         }
     }
 
@@ -840,7 +948,8 @@ class LakuKasirViewModel(
             supplierPhone = "081234567801",
             imageUri = "res:img_cafe_kopi_susu",
             syncId = "cafe_01",
-            isSynced = false
+            isSynced = false,
+            displayOrder = 0
         ),
         Product(
             name = "Matcha Iced Latte",
@@ -856,7 +965,8 @@ class LakuKasirViewModel(
             supplierPhone = "081298765402",
             imageUri = "res:img_cafe_matcha_latte",
             syncId = "cafe_02",
-            isSynced = false
+            isSynced = false,
+            displayOrder = 1
         ),
         Product(
             name = "Butter Croissant Original",
@@ -872,7 +982,8 @@ class LakuKasirViewModel(
             supplierPhone = "081345678903",
             imageUri = "res:img_cafe_croissant",
             syncId = "cafe_03",
-            isSynced = false
+            isSynced = false,
+            displayOrder = 2
         ),
         Product(
             name = "Spaghetti Carbonara Creamy",
@@ -888,7 +999,8 @@ class LakuKasirViewModel(
             supplierPhone = "081567890104",
             imageUri = "res:img_cafe_carbonara",
             syncId = "cafe_04",
-            isSynced = false
+            isSynced = false,
+            displayOrder = 3
         )
     )
 
@@ -1201,8 +1313,17 @@ class LakuKasirViewModel(
         )
 
         viewModelScope.launch {
+            notifiedTxSyncIds.add(transaction.syncId)
+            TransactionAlertCoordinator.markHandled(transaction.syncId)
             val id = transactionDao.insert(transaction)
             val savedTx = transaction.copy(id = id)
+
+            if (storeProfile.value.transactionSoundEnabled) {
+                CashSoundNotifier.playCashRegisterSound(
+                    context = appContext,
+                    presetKey = storeProfile.value.transactionSoundPreset
+                )
+            }
 
             items.forEach { item ->
                 if (!item.product.isUnlimitedStock) {
@@ -1316,8 +1437,12 @@ class LakuKasirViewModel(
                 productDao.update(product)
                 id
             }
-            if (desiredPosition1Based != null) {
-                applyProductPositionInternal(finalId, desiredPosition1Based)
+            val shiftedProducts = if (desiredPosition1Based != null) {
+                reorderMutex.withLock {
+                    applyProductPositionInternal(finalId, desiredPosition1Based)
+                }
+            } else {
+                emptyList()
             }
             val savedProduct = (productDao.getProductById(finalId) ?: product.copy(id = finalId))
             productToEdit.value = null
@@ -1329,13 +1454,30 @@ class LakuKasirViewModel(
                     _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
                     return@launch
                 }
+                var allOk = true
+                var lastErr: String? = null
                 val res = syncRepository.upsertProduct(savedProduct)
                 if (res.isSuccess) {
                     productDao.markSynced(savedProduct.id)
-                    refreshPendingBackupCount()
-                    if (_pendingBackupCount.value == 0) markSyncedNow()
                 } else {
-                    _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
+                    allOk = false
+                    lastErr = res.exceptionOrNull()?.localizedMessage
+                }
+                shiftedProducts.filter { it.id != savedProduct.id && it.syncId.isNotBlank() }.forEach { shifted ->
+                    val orderRes = syncRepository.updateProductOrder(shifted.syncId, shifted.displayOrder)
+                        .let { r -> if (r.isFailure) syncRepository.upsertProduct(shifted) else r }
+                    if (orderRes.isSuccess) {
+                        productDao.markSynced(shifted.id)
+                    } else {
+                        allOk = false
+                        lastErr = orderRes.exceptionOrNull()?.localizedMessage
+                    }
+                }
+                refreshPendingBackupCount()
+                if (allOk && _pendingBackupCount.value == 0) {
+                    markSyncedNow()
+                } else if (!allOk) {
+                    _syncState.value = SyncState.OfflineOrError(lastErr ?: "Offline")
                 }
             }
         }
@@ -1349,33 +1491,87 @@ class LakuKasirViewModel(
         val neighbor = visibleList[targetVisibleIdx]
 
         viewModelScope.launch {
-            val fullList = productDao.getAllProductsOnce().toMutableList()
-            val idxA = fullList.indexOfFirst { it.id == product.id }
-            val idxB = fullList.indexOfFirst { it.id == neighbor.id }
-            if (idxA < 0 || idxB < 0) return@launch
-            val itemA = fullList[idxA]
-            fullList[idxA] = fullList[idxB]
-            fullList[idxB] = itemA
-            val reindexed = fullList.mapIndexed { index, item ->
-                if (item.displayOrder != index) item.copy(displayOrder = index) else item
+            val changed = reorderMutex.withLock {
+                val fullList = productDao.getAllProductsOnce().toMutableList()
+                val idxA = fullList.indexOfFirst { it.id == product.id }
+                val idxB = fullList.indexOfFirst { it.id == neighbor.id }
+                if (idxA < 0 || idxB < 0) return@withLock emptyList()
+                val itemA = fullList[idxA]
+                fullList[idxA] = fullList[idxB]
+                fullList[idxB] = itemA
+                val now = System.currentTimeMillis()
+                val modified = mutableListOf<Product>()
+                val reindexed = fullList.mapIndexed { index, item ->
+                    if (item.displayOrder != index) {
+                        item.copy(displayOrder = index, updatedAt = now, isSynced = false).also { modified += it }
+                    } else {
+                        item
+                    }
+                }
+                if (modified.isNotEmpty()) {
+                    productDao.updateAll(reindexed)
+                }
+                modified
             }
-            productDao.updateAll(reindexed)
+            if (changed.isEmpty()) return@launch
+            refreshPendingBackupCount()
+            scheduleProductOrderCloudSync()
         }
     }
 
-    private suspend fun applyProductPositionInternal(productId: Long, targetPosition1Based: Int) {
+    private fun scheduleProductOrderCloudSync() {
+        pendingOrderSyncJob?.cancel()
+        pendingOrderSyncJob = viewModelScope.launch {
+            delay(250L)
+            if (!isNetworkAvailable()) {
+                _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                return@launch
+            }
+            val unsynced = productDao.getAllProductsOnce().filter { !it.isSynced && it.syncId.isNotBlank() }
+            if (unsynced.isEmpty()) return@launch
+            var allOk = true
+            var lastErr: String? = null
+            unsynced.forEach { prod ->
+                val res = syncRepository.updateProductOrder(prod.syncId, prod.displayOrder)
+                    .let { r -> if (r.isFailure) syncRepository.upsertProduct(prod) else r }
+                if (res.isSuccess) {
+                    productDao.markSynced(prod.id)
+                } else {
+                    allOk = false
+                    lastErr = res.exceptionOrNull()?.localizedMessage
+                }
+            }
+            refreshPendingBackupCount()
+            if (allOk && _pendingBackupCount.value == 0) {
+                markSyncedNow()
+            } else if (!allOk) {
+                _syncState.value = SyncState.OfflineOrError(lastErr ?: "Offline")
+            }
+        }
+    }
+
+    private suspend fun applyProductPositionInternal(productId: Long, targetPosition1Based: Int): List<Product> {
         val fullList = productDao.getAllProductsOnce().toMutableList()
         val currentIndex = fullList.indexOfFirst { it.id == productId }
-        if (currentIndex < 0 || fullList.size <= 1) return
+        if (currentIndex < 0 || fullList.size <= 1) return emptyList()
         val targetIndex = (targetPosition1Based - 1).coerceIn(0, fullList.lastIndex)
         if (currentIndex != targetIndex) {
             val item = fullList.removeAt(currentIndex)
             fullList.add(targetIndex, item)
         }
+        val now = System.currentTimeMillis()
+        val changed = mutableListOf<Product>()
         val reindexed = fullList.mapIndexed { index, prod ->
-            if (prod.displayOrder != index) prod.copy(displayOrder = index) else prod
+            if (prod.displayOrder != index) {
+                prod.copy(displayOrder = index, updatedAt = now, isSynced = false).also { changed += it }
+            } else {
+                prod
+            }
         }
-        productDao.updateAll(reindexed)
+        if (changed.isNotEmpty()) {
+            productDao.updateAll(reindexed)
+        }
+        return changed
     }
 
     fun loadDemoSampleProducts(onCompleted: ((Int) -> Unit)? = null) {
@@ -1578,6 +1774,23 @@ class LakuKasirViewModel(
         }
     }
 
+    // Opening Cash Drawer (Modal Kembalian Laci - separated from Operational Expenses)
+    fun refreshTodayCashDrawerIfDateChanged() {
+        prefsManager.refreshTodayCashDrawerIfNeeded()
+    }
+
+    fun saveOpeningCashDrawer(amount: Double, note: String) {
+        prefsManager.saveTodayCashDrawer(amount, note)
+    }
+
+    fun getAllCashDrawerRecords(): List<CashDrawerDayRecord> {
+        return prefsManager.getAllCashDrawerRecords()
+    }
+
+    fun mergeRestoredCashDrawerRecords(records: List<CashDrawerDayRecord>) {
+        prefsManager.mergeRestoredCashDrawerRecords(records)
+    }
+
     // Mark Kasbon as Paid
     fun markTransactionAsPaid(transaction: Transaction) {
         viewModelScope.launch {
@@ -1680,11 +1893,46 @@ class LakuKasirViewModel(
         updateStoreProfile(storeProfile.value.copy(currencyCode = code))
     }
 
+    fun setTransactionSoundEnabled(enabled: Boolean) {
+        prefsManager.setTransactionSoundEnabled(enabled)
+        appContext?.let { ctx ->
+            if (enabled) TransactionMonitorService.start(ctx)
+            else TransactionMonitorService.stop(ctx)
+        }
+    }
+
+    fun setTransactionSoundPreset(presetKey: String) {
+        prefsManager.setTransactionSoundPreset(presetKey)
+    }
+
+    fun testTransactionSound(presetKey: String = storeProfile.value.transactionSoundPreset) {
+        CashSoundNotifier.playCashRegisterSound(
+            context = appContext,
+            presetKey = presetKey,
+            bypassCooldown = true
+        )
+    }
+
     fun updateLastBackupTimestamp(timestamp: Long = System.currentTimeMillis()) {
         prefsManager.updateLastBackupTimestamp(timestamp)
     }
 
     companion object {
+        private const val INCOMING_TX_MAX_AGE_MS = 15 * 60 * 1000L
+
+        fun shouldNotifyIncomingTransaction(
+            hasCompletedInitialSync: Boolean,
+            existingExists: Boolean,
+            isPendingDelete: Boolean,
+            txTimestamp: Long,
+            nowMillis: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (!hasCompletedInitialSync || existingExists || isPendingDelete) return false
+            if (txTimestamp <= 0L) return false
+            val ageMs = nowMillis - txTimestamp
+            return ageMs in -60_000L..INCOMING_TX_MAX_AGE_MS
+        }
+
         fun factory(
             context: Context,
             currentUserId: String,

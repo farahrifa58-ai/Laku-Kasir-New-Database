@@ -3,14 +3,22 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Base64
 import androidx.core.content.FileProvider
 import com.example.R
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.security.MessageDigest
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class CropBox(
@@ -20,9 +28,19 @@ data class CropBox(
     val height: Int
 )
 
+data class ImagePlacement(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
 object ImageUtils {
 
     const val PRODUCT_CARD_ASPECT_RATIO = 1.0f
+    const val MIN_PHOTO_ZOOM = 0.25f
+    const val MAX_PHOTO_ZOOM = 3.0f
+    const val PHOTO_ZOOM_STEP = 0.25f
 
     /**
      * Resolves a stored image reference (internal file path, content URI string, or bundled
@@ -77,14 +95,50 @@ object ImageUtils {
         if (bitmapWidth <= 0 || bitmapHeight <= 0 || viewportWidth <= 0f || viewportHeight <= 0f) {
             return 0f to 0f
         }
-        val safeZoom = zoom.coerceAtLeast(1f)
+        val safeZoom = zoom.coerceAtLeast(MIN_PHOTO_ZOOM)
         val baseScale = maxOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
         val effectiveScale = baseScale * safeZoom
         val renderedW = bitmapWidth.toFloat() * effectiveScale
         val renderedH = bitmapHeight.toFloat() * effectiveScale
-        val maxX = maxOf(0f, (renderedW - viewportWidth) / 2f)
-        val maxY = maxOf(0f, (renderedH - viewportHeight) / 2f)
+        val maxX = abs(renderedW - viewportWidth) / 2f
+        val maxY = abs(renderedH - viewportHeight) / 2f
         return maxX to maxY
+    }
+
+    fun computeImagePlacement(
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        zoom: Float,
+        offsetX: Float,
+        offsetY: Float,
+        outputWidth: Int,
+        outputHeight: Int
+    ): ImagePlacement {
+        if (bitmapWidth <= 0 || bitmapHeight <= 0 || viewportWidth <= 0f || viewportHeight <= 0f) {
+            return ImagePlacement(0f, 0f, outputWidth.toFloat(), outputHeight.toFloat())
+        }
+        val safeZoom = zoom.coerceIn(MIN_PHOTO_ZOOM, MAX_PHOTO_ZOOM)
+        val baseScale = maxOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
+        val effectiveScale = baseScale * safeZoom
+        val renderedW = bitmapWidth.toFloat() * effectiveScale
+        val renderedH = bitmapHeight.toFloat() * effectiveScale
+        val (maxX, maxY) = computeMaxOffsets(bitmapWidth, bitmapHeight, viewportWidth, viewportHeight, safeZoom)
+        val clampedX = offsetX.coerceIn(-maxX, maxX)
+        val clampedY = offsetY.coerceIn(-maxY, maxY)
+
+        val leftInVp = (viewportWidth - renderedW) / 2f + clampedX
+        val topInVp = (viewportHeight - renderedH) / 2f + clampedY
+        val scaleXToOut = outputWidth.toFloat() / viewportWidth
+        val scaleYToOut = outputHeight.toFloat() / viewportHeight
+
+        return ImagePlacement(
+            left = leftInVp * scaleXToOut,
+            top = topInVp * scaleYToOut,
+            right = (leftInVp + renderedW) * scaleXToOut,
+            bottom = (topInVp + renderedH) * scaleYToOut
+        )
     }
 
     fun computeCropBox(
@@ -244,6 +298,87 @@ object ImageUtils {
     }
 
     /**
+     * Saves the framed product bitmap supporting both zoom >= 1f (crop) and zoom < 1f (shrunk
+     * inside a clean white square canvas matching the dialog preview).
+     */
+    fun savePositionedBitmapToInternalStorage(
+        context: Context,
+        sourceBitmap: Bitmap,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        zoom: Float,
+        offsetX: Float,
+        offsetY: Float,
+        filenamePrefix: String = "prod",
+        maxOutputWidth: Int = 1000,
+        backgroundColor: Int = Color.WHITE,
+        quality: Int = 88
+    ): String? {
+        if (zoom >= 0.999f) {
+            val cropBox = computeCropBox(
+                bitmapWidth = sourceBitmap.width,
+                bitmapHeight = sourceBitmap.height,
+                viewportWidth = viewportWidth,
+                viewportHeight = viewportHeight,
+                zoom = zoom,
+                offsetX = offsetX,
+                offsetY = offsetY
+            )
+            return saveCroppedBitmapToInternalStorage(
+                context = context,
+                sourceBitmap = sourceBitmap,
+                cropBox = cropBox,
+                filenamePrefix = filenamePrefix,
+                maxOutputWidth = maxOutputWidth,
+                quality = quality
+            )
+        }
+
+        return try {
+            val imagesDir = File(context.filesDir, "app_images").apply { mkdirs() }
+            val destFile = File(imagesDir, "${filenamePrefix}_${System.currentTimeMillis()}.jpg")
+
+            val safeVpW = viewportWidth.coerceAtLeast(1f)
+            val safeVpH = viewportHeight.coerceAtLeast(1f)
+            val outW = maxOutputWidth.coerceAtLeast(1)
+            val outH = maxOf(1, (outW * (safeVpH / safeVpW)).roundToInt())
+
+            val placement = computeImagePlacement(
+                bitmapWidth = sourceBitmap.width,
+                bitmapHeight = sourceBitmap.height,
+                viewportWidth = safeVpW,
+                viewportHeight = safeVpH,
+                zoom = zoom,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                outputWidth = outW,
+                outputHeight = outH
+            )
+
+            val outputBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outputBitmap)
+            canvas.drawColor(backgroundColor)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(
+                sourceBitmap,
+                null,
+                RectF(placement.left, placement.top, placement.right, placement.bottom),
+                paint
+            )
+
+            FileOutputStream(destFile).use { fos ->
+                outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), fos)
+                fos.flush()
+            }
+            outputBitmap.recycle()
+            destFile.absolutePath
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    /**
      * Copies and compresses an image from a content URI into app's private internal storage
      * so it never expires when the app is closed or restarted.
      * Returns the absolute file path.
@@ -335,6 +470,146 @@ object ImageUtils {
         } catch (e: Exception) {
             e.printStackTrace()
             null
+        }
+    }
+
+    fun cloudImageDigest(imageKey: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest(imageKey.toByteArray(Charsets.UTF_8))
+        return bytes.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    fun extractBase64Payload(imageKey: String): String? {
+        if (!imageKey.startsWith("data:image/", ignoreCase = true)) return null
+        val commaIdx = imageKey.indexOf(',')
+        if (commaIdx < 0 || commaIdx >= imageKey.lastIndex) return null
+        return imageKey.substring(commaIdx + 1).trim().takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Compresses a local product image file into a compact JPEG data URL for Firestore product sync
+     * so Kasir devices automatically receive user-uploaded product photos.
+     */
+    fun encodeProductImageForCloudSync(imageUri: String?, maxDimension: Int = 360): String {
+        if (imageUri.isNullOrBlank()) return ""
+        if (imageUri.startsWith("res:")) return imageUri.take(150)
+        if (imageUri.startsWith("data:image/", ignoreCase = true)) {
+            return if (imageUri.length <= 240_000) imageUri else ""
+        }
+        if (!imageUri.startsWith("/")) return ""
+
+        val file = File(imageUri)
+        if (!file.exists() || !file.isFile) return ""
+
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ""
+
+            var inSample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / inSample > maxDimension * 2) {
+                inSample *= 2
+            }
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = inSample }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return ""
+
+            val ratio = minOf(maxDimension.toFloat() / decoded.width, maxDimension.toFloat() / decoded.height, 1f)
+            val targetW = maxOf(1, (decoded.width * ratio).roundToInt())
+            val targetH = maxOf(1, (decoded.height * ratio).roundToInt())
+            val scaled = if (targetW != decoded.width || targetH != decoded.height) {
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            var result = ""
+            for (quality in intArrayOf(74, 58, 45)) {
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                val encoded = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                if (encoded.length <= 220_000) {
+                    result = encoded
+                    break
+                }
+            }
+            scaled.recycle()
+            result
+        } catch (e: Exception) {
+            e.printStackTrace()
+            ""
+        }
+    }
+
+    /**
+     * Decodes a synced cloud product image ("data:image/...;base64,..." or "res:...") into a local
+     * file in app_images so Cashier devices render every Owner-uploaded product photo smoothly.
+     */
+    fun materializeCloudImageIfNeeded(
+        context: Context?,
+        syncId: String,
+        imageKey: String,
+        existingImageUri: String?,
+        existingUpdatedAt: Long = 0L,
+        cloudUpdatedAt: Long = 0L
+    ): String? {
+        if (imageKey.isBlank()) {
+            val isExistingCloudCopy = existingImageUri?.substringAfterLast('/')?.startsWith("cloud_") == true
+            if (isExistingCloudCopy) {
+                deleteInternalImage(existingImageUri)
+                return null
+            }
+            return existingImageUri?.takeIf { it.startsWith("/") && File(it).exists() }
+        }
+        if (imageKey.startsWith("res:")) {
+            return imageKey
+        }
+
+        val base64Payload = extractBase64Payload(imageKey) ?: return existingImageUri
+        val safeId = syncId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "prod" }.take(64)
+        val digest = cloudImageDigest(imageKey)
+        val existingExists = !existingImageUri.isNullOrBlank() &&
+            existingImageUri.startsWith("/") &&
+            File(existingImageUri).exists()
+
+        val expectedFileName = "cloud_${safeId}_${digest}.jpg"
+        if (existingExists && existingImageUri!!.endsWith("/$expectedFileName")) {
+            return existingImageUri
+        }
+        // Keep the uploader's higher-resolution local file if this device created/updated it more recently or at same revision
+        val isExistingCloudCopy = existingImageUri?.substringAfterLast('/')?.startsWith("cloud_") == true
+        if (existingExists && !isExistingCloudCopy && existingUpdatedAt >= cloudUpdatedAt && cloudUpdatedAt > 0L) {
+            return existingImageUri
+        }
+
+        if (context == null) {
+            return if (existingExists) existingImageUri else imageKey
+        }
+
+        return try {
+            val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+            if (bytes.isEmpty()) return existingImageUri
+            val imagesDir = File(context.filesDir, "app_images").apply { mkdirs() }
+            val destFile = File(imagesDir, expectedFileName)
+            if (!destFile.exists()) {
+                // Clean up older cloud cache versions for the same syncId
+                imagesDir.listFiles()?.forEach { f ->
+                    if (f.name.startsWith("cloud_${safeId}_") && f.name != expectedFileName) {
+                        f.delete()
+                    }
+                }
+                FileOutputStream(destFile).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                }
+            }
+            destFile.absolutePath
+        } catch (e: Exception) {
+            e.printStackTrace()
+            existingImageUri
         }
     }
 }

@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -30,6 +33,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +79,8 @@ import com.example.ui.theme.EmeraldGreenPrimary
 import com.example.ui.theme.StatusDebt
 import com.example.ui.theme.StatusPaid
 import com.example.util.FormatUtils
+import com.example.util.HistoryDateFilter
+import com.example.util.HistoryDatePreset
 import com.example.util.LakuStrings
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,20 +99,38 @@ fun HistoryScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("all") } // all, paid, debt
+    var selectedDatePreset by remember { mutableStateOf(HistoryDatePreset.ALL) }
+    var customUtcDateMillis by remember { mutableStateOf<Long?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var transactionToDelete by remember { mutableStateOf<Transaction?>(null) }
     var proofTransaction by remember { mutableStateOf<Transaction?>(null) }
 
-    val filtered = transactions.filter { tx ->
-        val matchesQuery = searchQuery.isBlank() ||
-                tx.transactionCode.contains(searchQuery, ignoreCase = true) ||
-                tx.customerName.contains(searchQuery, ignoreCase = true) ||
-                tx.customerPhone.contains(searchQuery, ignoreCase = true)
-        val matchesFilter = when (selectedFilter) {
-            "paid" -> tx.isPaid
-            "debt" -> !tx.isPaid
-            else -> true
+    val activeDateRange = remember(selectedDatePreset, customUtcDateMillis, transactions.size) {
+        HistoryDateFilter.dateRangeForPreset(
+            preset = selectedDatePreset,
+            customUtcDateMillis = customUtcDateMillis
+        )
+    }
+
+    val dateFilteredTransactions = remember(transactions, activeDateRange) {
+        transactions.filter { tx ->
+            HistoryDateFilter.matchesDateRange(tx.timestamp, activeDateRange)
         }
-        matchesQuery && matchesFilter
+    }
+
+    val filtered = remember(dateFilteredTransactions, searchQuery, selectedFilter) {
+        dateFilteredTransactions.filter { tx ->
+            val matchesQuery = searchQuery.isBlank() ||
+                    tx.transactionCode.contains(searchQuery, ignoreCase = true) ||
+                    tx.customerName.contains(searchQuery, ignoreCase = true) ||
+                    tx.customerPhone.contains(searchQuery, ignoreCase = true)
+            val matchesFilter = when (selectedFilter) {
+                "paid" -> tx.isPaid
+                "debt" -> !tx.isPaid
+                else -> true
+            }
+            matchesQuery && matchesFilter
+        }
     }
 
     val isKasirMode = storeProfile.userMode == "kasir"
@@ -149,7 +176,110 @@ fun HistoryScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Date Filter Chips (Semua Tanggal, Hari Ini, Kemarin, 7 Hari, Pilih Tanggal)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedDatePreset == HistoryDatePreset.ALL,
+                        onClick = { selectedDatePreset = HistoryDatePreset.ALL },
+                        label = { Text(LakuStrings.get("history_date_all", lang), fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenDark,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("history_date_all")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = selectedDatePreset == HistoryDatePreset.TODAY,
+                        onClick = { selectedDatePreset = HistoryDatePreset.TODAY },
+                        label = { Text(LakuStrings.get("history_date_today", lang), fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenDark,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("history_date_today")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = selectedDatePreset == HistoryDatePreset.YESTERDAY,
+                        onClick = { selectedDatePreset = HistoryDatePreset.YESTERDAY },
+                        label = { Text(LakuStrings.get("history_date_yesterday", lang), fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenDark,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("history_date_yesterday")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = selectedDatePreset == HistoryDatePreset.LAST_7_DAYS,
+                        onClick = { selectedDatePreset = HistoryDatePreset.LAST_7_DAYS },
+                        label = { Text(LakuStrings.get("history_date_week", lang), fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenDark,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("history_date_week")
+                    )
+                }
+                item {
+                    val isCustomSelected = selectedDatePreset == HistoryDatePreset.CUSTOM && customUtcDateMillis != null
+                    val customLabel = if (isCustomSelected) {
+                        HistoryDateFilter.formatLocalDayLabel(customUtcDateMillis!!, lang)
+                    } else {
+                        LakuStrings.get("history_date_pick", lang)
+                    }
+                    FilterChip(
+                        selected = isCustomSelected,
+                        onClick = { showDatePicker = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = LakuStrings.get("history_date_pick", lang),
+                                tint = if (isCustomSelected) Color.White else EmeraldGreenDark,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        trailingIcon = if (isCustomSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = LakuStrings.get("history_date_clear", lang),
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable {
+                                            customUtcDateMillis = null
+                                            selectedDatePreset = HistoryDatePreset.ALL
+                                        }
+                                )
+                            }
+                        } else null,
+                        label = { Text(customLabel, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldGreenDark,
+                            selectedLabelColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("history_date_pick")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Filter Chips (Semua, Lunas, Kasbon)
             Row(
@@ -159,7 +289,7 @@ fun HistoryScreen(
                 FilterChip(
                     selected = selectedFilter == "all",
                     onClick = { selectedFilter = "all" },
-                    label = { Text("${LakuStrings.get("filter_all", lang)} (${transactions.size})", fontSize = 12.sp) },
+                    label = { Text("${LakuStrings.get("filter_all", lang)} (${dateFilteredTransactions.size})", fontSize = 12.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = EmeraldGreenPrimary,
                         selectedLabelColor = Color.White
@@ -170,7 +300,7 @@ fun HistoryScreen(
                 FilterChip(
                     selected = selectedFilter == "paid",
                     onClick = { selectedFilter = "paid" },
-                    label = { Text("${LakuStrings.get("filter_paid", lang)} (${transactions.count { it.isPaid }})", fontSize = 12.sp) },
+                    label = { Text("${LakuStrings.get("filter_paid", lang)} (${dateFilteredTransactions.count { it.isPaid }})", fontSize = 12.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = StatusPaid,
                         selectedLabelColor = Color.White
@@ -181,7 +311,7 @@ fun HistoryScreen(
                 FilterChip(
                     selected = selectedFilter == "debt",
                     onClick = { selectedFilter = "debt" },
-                    label = { Text("${LakuStrings.get("filter_debt", lang)} (${transactions.count { !it.isPaid }})", fontSize = 12.sp) },
+                    label = { Text("${LakuStrings.get("filter_debt", lang)} (${dateFilteredTransactions.count { !it.isPaid }})", fontSize = 12.sp) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = StatusDebt,
                         selectedLabelColor = Color.White
@@ -190,7 +320,47 @@ fun HistoryScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            if (selectedDatePreset != HistoryDatePreset.ALL && filtered.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val dateCaption = when (selectedDatePreset) {
+                    HistoryDatePreset.TODAY -> LakuStrings.get("history_date_today", lang)
+                    HistoryDatePreset.YESTERDAY -> LakuStrings.get("history_date_yesterday", lang)
+                    HistoryDatePreset.LAST_7_DAYS -> LakuStrings.get("history_date_week", lang)
+                    HistoryDatePreset.CUSTOM -> customUtcDateMillis?.let {
+                        HistoryDateFilter.formatLocalDayLabel(it, lang)
+                    } ?: ""
+                    HistoryDatePreset.ALL -> ""
+                }
+                val filteredTotal = filtered.sumOf { it.total }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldGreenPrimary.copy(alpha = 0.09f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$dateCaption • ${filtered.size} ${LakuStrings.get("history_date_summary_count", lang)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldGreenDark
+                        )
+                        Text(
+                            text = FormatUtils.formatRupiah(filteredTotal),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = EmeraldGreenDark
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             // List of Transactions
             if (transactions.isEmpty()) {
@@ -245,7 +415,29 @@ fun HistoryScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(LakuStrings.get("no_matching_transactions", lang), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Text(
+                            text = LakuStrings.get("no_matching_transactions", lang),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (selectedDatePreset != HistoryDatePreset.ALL) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedDatePreset = HistoryDatePreset.ALL
+                                    customUtcDateMillis = null
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("history_reset_date_button")
+                            ) {
+                                Text(LakuStrings.get("history_date_reset_btn", lang), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -470,5 +662,45 @@ fun HistoryScreen(
             lang = lang,
             onDismiss = { proofTransaction = null }
         )
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = customUtcDateMillis ?: System.currentTimeMillis()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { pickedUtc ->
+                            customUtcDateMillis = pickedUtc
+                            selectedDatePreset = HistoryDatePreset.CUSTOM
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("history_date_picker_confirm")
+                ) {
+                    Text(LakuStrings.get("done", lang), fontWeight = FontWeight.Bold, color = EmeraldGreenDark)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDatePicker = false },
+                    modifier = Modifier.testTag("history_date_picker_cancel")
+                ) {
+                    Text(LakuStrings.get("cancel", lang))
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                colors = DatePickerDefaults.colors(
+                    selectedDayContainerColor = EmeraldGreenPrimary,
+                    todayDateBorderColor = EmeraldGreenPrimary,
+                    todayContentColor = EmeraldGreenDark
+                )
+            )
+        }
     }
 }
