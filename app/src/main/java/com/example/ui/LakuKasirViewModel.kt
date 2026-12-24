@@ -18,6 +18,7 @@ import com.example.data.local.PreferencesManager
 import com.example.data.local.ProductDao
 import com.example.data.local.TransactionDao
 import com.example.data.model.CashDrawerDayRecord
+import com.example.data.model.DeletedTransaction
 import com.example.data.model.Expense
 import com.example.data.model.Product
 import com.example.data.model.StoreProfile
@@ -95,6 +96,7 @@ class LakuKasirViewModel(
     val storeProfile: StateFlow<StoreProfile> = prefsManager.storeProfile
     val customCategories: StateFlow<List<String>> = prefsManager.customCategories
     val customUnits: StateFlow<List<String>> = prefsManager.customUnits
+    val customExpenseCategories: StateFlow<List<String>> = prefsManager.customExpenseCategories
     val todayCashDrawer: StateFlow<CashDrawerDayRecord> = prefsManager.todayCashDrawer
 
     val isProLicense: StateFlow<Boolean> = LicenseManager.isProFlow
@@ -127,6 +129,9 @@ class LakuKasirViewModel(
     // Transactions Flow
     val allTransactions: StateFlow<List<Transaction>> = transactionDao.getAllTransactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Deleted Transactions Archive Flow (for restoring accidentally deleted transactions)
+    val deletedTransactions: StateFlow<List<DeletedTransaction>> = prefsManager.deletedTransactions
 
     // Expenses Flow
     val allExpenses: StateFlow<List<Expense>> = expenseDao.getAllExpenses()
@@ -776,6 +781,7 @@ class LakuKasirViewModel(
         for (ce in cloudItems) {
             cloudIds.add(ce.syncId)
             if (prefsManager.isPendingDelete("expense", ce.syncId)) continue
+            if (ce.category.isNotBlank()) prefsManager.addCustomExpenseCategory(ce.category)
             val existing = localBySyncId[ce.syncId]
             val cloudUpdatedAt = ce.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
 
@@ -1062,6 +1068,10 @@ class LakuKasirViewModel(
 
     fun addCustomUnit(rawName: String): String {
         return prefsManager.addCustomUnit(rawName)
+    }
+
+    fun addCustomExpenseCategory(rawName: String): String {
+        return prefsManager.addCustomExpenseCategory(rawName)
     }
 
     fun setShowSupplierSection(visible: Boolean) {
@@ -1821,10 +1831,11 @@ class LakuKasirViewModel(
 
     fun deleteTransaction(transaction: Transaction) {
         viewModelScope.launch {
+            val evicted = prefsManager.archiveDeletedTransaction(transaction)
+            evicted.forEach { ImageUtils.deleteInternalImage(it.transaction.paymentProofUri) }
             if (transaction.syncId.isNotBlank()) {
                 prefsManager.addPendingDelete("tx", transaction.syncId)
             }
-            ImageUtils.deleteInternalImage(transaction.paymentProofUri)
             transactionDao.delete(transaction)
             if (activeReceiptTransaction.value?.id == transaction.id) {
                 activeReceiptTransaction.value = null
@@ -1847,6 +1858,69 @@ class LakuKasirViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun restoreDeletedTransaction(record: DeletedTransaction) {
+        val original = record.transaction
+        viewModelScope.launch {
+            prefsManager.removeDeletedTransaction(original.syncId)
+            if (original.syncId.isNotBlank()) {
+                prefsManager.removePendingDelete("tx", original.syncId)
+                TransactionAlertCoordinator.markHandled(original.syncId)
+            }
+            val existing = if (original.syncId.isNotBlank()) {
+                transactionDao.getTransactionBySyncId(original.syncId)
+            } else null
+
+            val restoredId = if (existing == null) {
+                val restored = original.copy(
+                    id = 0,
+                    updatedAt = System.currentTimeMillis(),
+                    isSynced = false
+                )
+                transactionDao.insert(restored)
+            } else {
+                existing.id
+            }
+
+            refreshPendingBackupCount()
+
+            if (original.syncId.isNotBlank()) {
+                val txForCloud = original.copy(
+                    id = restoredId,
+                    updatedAt = System.currentTimeMillis(),
+                    isSynced = false
+                )
+                launch {
+                    if (!isNetworkAvailable()) {
+                        _syncState.value = SyncState.OfflineOrError("Menunggu koneksi internet")
+                        return@launch
+                    }
+                    val res = syncRepository.createTransaction(txForCloud)
+                    if (res.isSuccess) {
+                        transactionDao.markSynced(restoredId)
+                        refreshPendingBackupCount()
+                        if (_pendingBackupCount.value == 0) markSyncedNow()
+                    } else {
+                        _syncState.value = SyncState.OfflineOrError(res.exceptionOrNull()?.localizedMessage ?: "Offline")
+                    }
+                }
+            }
+        }
+    }
+
+    fun permanentlyDeleteArchivedTransaction(record: DeletedTransaction) {
+        viewModelScope.launch {
+            prefsManager.removeDeletedTransaction(record.transaction.syncId)
+            ImageUtils.deleteInternalImage(record.transaction.paymentProofUri)
+        }
+    }
+
+    fun clearDeletedTransactions() {
+        viewModelScope.launch {
+            val cleared = prefsManager.clearDeletedTransactions()
+            cleared.forEach { ImageUtils.deleteInternalImage(it.transaction.paymentProofUri) }
         }
     }
 

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,11 +61,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -385,8 +394,8 @@ fun DashboardScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Render Canvas Bar Chart for last 7 days
-                        SalesBarChart(transactions = transactions, lang = lang)
+                        // Render Canvas Line Chart for last 7 days
+                        SalesLineChart(transactions = transactions, lang = lang)
                     }
                 }
             }
@@ -1026,11 +1035,11 @@ fun MetricCard(
 }
 
 @Composable
-fun SalesBarChart(transactions: List<Transaction>, lang: String = "id") {
+fun SalesLineChart(transactions: List<Transaction>, lang: String = "id") {
     // Group sales by the last 7 days
     val locale = LakuStrings.localeFor(lang)
-    val sdfDay = SimpleDateFormat("dd/MM", locale)
-    val sdfKey = SimpleDateFormat("yyyyMMdd", Locale.US)
+    val sdfDay = remember(locale) { SimpleDateFormat("dd/MM", locale) }
+    val sdfKey = remember { SimpleDateFormat("yyyyMMdd", Locale.US) }
 
     val daysList = (6 downTo 0).map { dayOffset ->
         val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -dayOffset) }
@@ -1039,44 +1048,183 @@ fun SalesBarChart(transactions: List<Transaction>, lang: String = "id") {
         key to label
     }
 
-    val dailyTotals = transactions.groupBy {
-        sdfKey.format(Date(it.timestamp))
-    }.mapValues { entry ->
-        entry.value.sumOf { it.total }
+    val dailyTotals = remember(transactions) {
+        transactions.groupBy {
+            sdfKey.format(Date(it.timestamp))
+        }.mapValues { entry ->
+            entry.value.sumOf { it.total }
+        }
     }
 
-    val maxVal = maxOf(1.0, daysList.maxOfOrNull { dailyTotals[it.first] ?: 0.0 } ?: 1.0)
+    val values = daysList.map { dailyTotals[it.first] ?: 0.0 }
+    val peakVal = values.maxOrNull() ?: 0.0
+    val scaleMax = maxOf(1.0, peakVal)
+
+    val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val mutedDotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val lineColor = EmeraldGreenPrimary
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        // Compact scale header showing baseline and peak
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp),
+                .padding(bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            daysList.forEach { (key, label) ->
-                val total = dailyTotals[key] ?: 0.0
-                val ratio = (total / maxVal).toFloat().coerceIn(0.04f, 1f)
+            Text(
+                text = FormatUtils.formatRupiah(0.0),
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (peakVal > 0.0) {
+                Text(
+                    text = "${LakuStrings.get("chart_peak_label", lang)}: ${FormatUtils.formatRupiah(peakVal)}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EmeraldGreenDark
+                )
+            }
+        }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height((100 * ratio).dp)
-                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                            .background(if (total > 0) EmeraldGreenPrimary else EmeraldGreenPrimary.copy(alpha = 0.15f))
+        // Line chart canvas (isolated from date labels so labels never clip)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp)
+        ) {
+            val count = values.size
+            if (count == 0) return@Canvas
+
+            val topPadding = 14.dp.toPx()
+            val bottomPadding = 10.dp.toPx()
+            val usableHeight = (size.height - topPadding - bottomPadding).coerceAtLeast(1f)
+            val baseY = topPadding + usableHeight
+
+            // Horizontal dashed reference lines (100%, 50%) and solid baseline (0%)
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            drawLine(
+                color = gridLineColor,
+                start = Offset(0f, topPadding),
+                end = Offset(size.width, topPadding),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dashEffect
+            )
+            drawLine(
+                color = gridLineColor,
+                start = Offset(0f, topPadding + usableHeight * 0.5f),
+                end = Offset(size.width, topPadding + usableHeight * 0.5f),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dashEffect
+            )
+            drawLine(
+                color = gridLineColor,
+                start = Offset(0f, baseY),
+                end = Offset(size.width, baseY),
+                strokeWidth = 1.dp.toPx()
+            )
+
+            // Plot points centered over each equal-width date label column
+            val points = values.mapIndexed { index, total ->
+                val x = size.width * ((index + 0.5f) / count)
+                val normalized = (total / scaleMax).toFloat().coerceIn(0f, 1f)
+                val y = baseY - (normalized * usableHeight)
+                Offset(x, y)
+            }
+
+            if (points.size >= 2) {
+                val linePath = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (i in 1 until points.size) {
+                        lineTo(points[i].x, points[i].y)
+                    }
+                }
+
+                // Soft vertical gradient fill underneath line
+                val fillPath = Path().apply {
+                    addPath(linePath)
+                    lineTo(points.last().x, baseY)
+                    lineTo(points.first().x, baseY)
+                    close()
+                }
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            lineColor.copy(alpha = 0.24f),
+                            lineColor.copy(alpha = 0.02f),
+                            Color.Transparent
+                        ),
+                        startY = topPadding,
+                        endY = baseY
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = label,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Crisp green polyline connecting daily values
+                drawPath(
+                    path = linePath,
+                    color = lineColor,
+                    style = Stroke(
+                        width = 2.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+
+            // Data point markers
+            points.forEachIndexed { index, point ->
+                val total = values[index]
+                if (total > 0.0) {
+                    val isPeak = total == peakVal
+                    if (isPeak) {
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.22f),
+                            radius = 9.dp.toPx(),
+                            center = point
+                        )
+                    }
+                    drawCircle(
+                        color = lineColor,
+                        radius = if (isPeak) 5.dp.toPx() else 4.dp.toPx(),
+                        center = point
+                    )
+                    drawCircle(
+                        color = surfaceColor,
+                        radius = if (isPeak) 2.2.dp.toPx() else 1.8.dp.toPx(),
+                        center = point
+                    )
+                } else {
+                    drawCircle(
+                        color = mutedDotColor,
+                        radius = 2.5.dp.toPx(),
+                        center = point
                     )
                 }
+            }
+        }
+
+        // Separate date label row below the Canvas (aligned with X positions, never clipped)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+        ) {
+            daysList.forEachIndexed { index, (_, label) ->
+                val total = values[index]
+                val isPeak = peakVal > 0.0 && total == peakVal
+                Text(
+                    text = label,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isPeak) EmeraldGreenDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

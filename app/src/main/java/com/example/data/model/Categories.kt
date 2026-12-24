@@ -78,4 +78,9 @@ object Categories {
         "Perbaikan & Alat",
         "Lainnya"
     )
+
+    fun mergeWithCustomExpenseCategories(
+        customExpenseCategories: List<String>,
+        extraSelected: String? = null
+    ): List<String> = mergePreservingOtherLast(EXPENSE_CATEGORIES, customExpenseCategories, extraSelected)
 }

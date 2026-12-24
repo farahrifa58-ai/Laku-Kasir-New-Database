@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -38,9 +40,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -102,6 +105,7 @@ fun ExpenseScreen(
     val context = LocalContext.current
     val lang = storeProfile.language
     val expenses by viewModel.allExpenses.collectAsState()
+    val customExpenseCategories by viewModel.customExpenseCategories.collectAsState()
     val transactions by viewModel.allTransactions.collectAsState()
     val todayCashDrawer by viewModel.todayCashDrawer.collectAsState()
     val cart by viewModel.cart.collectAsState()
@@ -573,8 +577,12 @@ fun ExpenseScreen(
                             .testTag("expense_search_input")
                     )
 
-                    // Category horizontal list
-                    val allCats = listOf("Semua") + Categories.EXPENSE_CATEGORIES
+                    // Category horizontal list (built-in + custom + used categories)
+                    val allCats = remember(customExpenseCategories, expenses) {
+                        listOf("Semua") + Categories.mergeWithCustomExpenseCategories(
+                            customExpenseCategories = customExpenseCategories + expenses.map { it.category }
+                        )
+                    }
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(vertical = 4.dp)
@@ -699,7 +707,9 @@ fun ExpenseScreen(
     if (showExpenseDialog) {
         AddEditExpenseDialog(
             initialExpense = expenseToEdit,
+            customExpenseCategories = customExpenseCategories,
             lang = lang,
+            onAddCustomCategory = { raw -> viewModel.addCustomExpenseCategory(raw) },
             onDismiss = {
                 showExpenseDialog = false
                 expenseToEdit = null
@@ -828,67 +838,58 @@ fun ExpenseItemCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DangerRed.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DangerRed.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
+                    Icon(
+                        imageVector = Icons.Default.Payments,
+                        contentDescription = null,
+                        tint = DangerRed,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Payments,
-                            contentDescription = null,
-                            tint = DangerRed,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
                         Text(
                             text = expense.title,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = LakuStrings.translateExpenseCategory(expense.category, lang),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = formattedDate,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "- ${FormatUtils.formatRupiah(expense.amount)}",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.5.sp,
+                            color = DangerRed,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = formattedDate,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-
-                // Amount
-                Text(
-                    text = "- ${FormatUtils.formatRupiah(expense.amount)}",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    color = DangerRed
-                )
             }
 
             if (expense.note.isNotBlank()) {
@@ -909,45 +910,65 @@ fun ExpenseItemCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Action Buttons: Edit and Delete
+            // Category pill + Action Buttons: Edit and Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onEdit,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(34.dp)
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = LakuStrings.get("edit", lang),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = LakuStrings.get("edit", lang),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
+                        text = LakuStrings.translateExpenseCategory(expense.category, lang),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = LakuStrings.get("edit", lang),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = LakuStrings.get("edit", lang),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = LakuStrings.get("delete", lang),
-                        tint = DangerRed.copy(alpha = 0.8f),
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = LakuStrings.get("delete", lang),
+                            tint = DangerRed.copy(alpha = 0.8f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -958,17 +979,29 @@ fun ExpenseItemCard(
 @Composable
 fun AddEditExpenseDialog(
     initialExpense: Expense?,
+    customExpenseCategories: List<String> = emptyList(),
     lang: String,
+    onAddCustomCategory: (String) -> String = { it.trim() },
     onDismiss: () -> Unit,
     onSave: (id: Long, title: String, category: String, amount: Double, note: String, timestamp: Long) -> Unit
 ) {
+    val context = LocalContext.current
     val isEdit = initialExpense != null
     var title by remember { mutableStateOf(initialExpense?.title ?: "") }
     var category by remember { mutableStateOf(initialExpense?.category ?: Categories.EXPENSE_CATEGORIES.first()) }
     var amountText by remember { mutableStateOf(initialExpense?.let { FormatUtils.formatNumberWithDots(it.amount) } ?: "") }
     var note by remember { mutableStateOf(initialExpense?.note ?: "") }
     var categoryExpanded by remember { mutableStateOf(false) }
+    var isAddingCustomCategory by remember { mutableStateOf(false) }
+    var customCategoryInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf("") }
+
+    val availableCategories = remember(customExpenseCategories, initialExpense?.category, category) {
+        Categories.mergeWithCustomExpenseCategories(
+            customExpenseCategories = customExpenseCategories + listOfNotNull(category.takeIf { it.isNotBlank() }),
+            extraSelected = initialExpense?.category
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1024,40 +1057,153 @@ fun AddEditExpenseDialog(
                     shape = RoundedCornerShape(10.dp)
                 )
 
-                // Category selector dropdown
-                Box(modifier = Modifier.fillMaxWidth()) {
+                // Category selector dropdown (with manual add option)
+                ExposedDropdownMenuBox(
+                    expanded = categoryExpanded,
+                    onExpandedChange = { categoryExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     OutlinedTextField(
-                        value = LakuStrings.translateExpenseCategory(category, lang),
+                        value = if (isAddingCustomCategory) {
+                            customCategoryInput.ifBlank { LakuStrings.get("add_custom_category_option", lang) }
+                        } else {
+                            LakuStrings.translateExpenseCategory(category, lang)
+                        },
                         onValueChange = {},
                         readOnly = true,
+                        singleLine = true,
                         label = { Text(LakuStrings.get("expense_category_label", lang), fontSize = 12.sp) },
                         trailingIcon = {
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.clickable { categoryExpanded = true }
-                            )
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded)
                         },
                         modifier = Modifier
+                            .menuAnchor()
                             .fillMaxWidth()
-                            .clickable { categoryExpanded = true },
+                            .testTag("expense_category_dropdown"),
                         shape = RoundedCornerShape(10.dp)
                     )
 
-                    DropdownMenu(
+                    ExposedDropdownMenu(
                         expanded = categoryExpanded,
-                        onDismissRequest = { categoryExpanded = false }
+                        onDismissRequest = { categoryExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.heightIn(max = 260.dp)
                     ) {
-                        Categories.EXPENSE_CATEGORIES.forEach { cat ->
+                        DropdownMenuItem(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = EmeraldGreenPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = LakuStrings.get("add_custom_category_option", lang),
+                                    color = EmeraldGreenDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            onClick = {
+                                categoryExpanded = false
+                                isAddingCustomCategory = true
+                                errorText = ""
+                            },
+                            modifier = Modifier.testTag("add_custom_expense_category_option")
+                        )
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                        availableCategories.forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(LakuStrings.translateExpenseCategory(cat, lang), fontSize = 13.sp) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                                text = {
+                                    Text(
+                                        text = LakuStrings.translateExpenseCategory(cat, lang),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 onClick = {
                                     category = cat
+                                    isAddingCustomCategory = false
+                                    customCategoryInput = ""
                                     categoryExpanded = false
+                                    errorText = ""
                                 }
                             )
                         }
                     }
+                }
+
+                // Inline manual custom category input
+                if (isAddingCustomCategory) {
+                    OutlinedTextField(
+                        value = customCategoryInput,
+                        onValueChange = {
+                            customCategoryInput = it
+                            errorText = ""
+                        },
+                        label = { Text(LakuStrings.get("add_custom_category_label", lang), fontSize = 12.sp) },
+                        placeholder = { Text(LakuStrings.get("add_custom_expense_category_placeholder", lang), fontSize = 12.sp) },
+                        singleLine = true,
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (customCategoryInput.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            val saved = onAddCustomCategory(customCategoryInput.trim())
+                                            if (saved.isNotBlank()) {
+                                                category = saved
+                                                isAddingCustomCategory = false
+                                                customCategoryInput = ""
+                                                errorText = ""
+                                                Toast.makeText(
+                                                    context,
+                                                    "${LakuStrings.get("custom_category_saved_toast", lang)} $saved",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = LakuStrings.get("save", lang),
+                                            tint = EmeraldGreenPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        isAddingCustomCategory = false
+                                        customCategoryInput = ""
+                                        errorText = ""
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = LakuStrings.get("cancel", lang),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_expense_category_input"),
+                        shape = RoundedCornerShape(10.dp)
+                    )
                 }
 
                 // Jumlah Pengeluaran
@@ -1094,13 +1240,20 @@ fun AddEditExpenseDialog(
                     val amount = FormatUtils.parseNumberFromDotted(amountText)
                     if (title.isBlank()) {
                         errorText = LakuStrings.get("expense_name_error", lang)
+                    } else if (isAddingCustomCategory && customCategoryInput.trim().isEmpty()) {
+                        errorText = LakuStrings.get("custom_value_empty_error", lang)
                     } else if (amount <= 0.0) {
                         errorText = LakuStrings.get("expense_amount_error", lang)
                     } else {
+                        val resolvedCategory = if (isAddingCustomCategory) {
+                            onAddCustomCategory(customCategoryInput.trim())
+                        } else {
+                            category.trim()
+                        }
                         onSave(
                             initialExpense?.id ?: 0L,
                             title.trim(),
-                            category.trim(),
+                            resolvedCategory,
                             amount,
                             note.trim(),
                             initialExpense?.timestamp ?: System.currentTimeMillis()

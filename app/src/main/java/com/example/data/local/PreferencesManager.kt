@@ -6,7 +6,9 @@ import com.example.data.model.CashDrawerCalculator
 import com.example.data.model.CashDrawerDayRecord
 import com.example.data.model.CashDrawerRevision
 import com.example.data.model.Categories
+import com.example.data.model.DeletedTransaction
 import com.example.data.model.StoreProfile
+import com.example.data.model.Transaction
 import com.example.util.FormatUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,8 +34,14 @@ class PreferencesManager(context: Context) {
     private val _customUnits = MutableStateFlow(loadStringList("custom_product_units"))
     val customUnits: StateFlow<List<String>> = _customUnits.asStateFlow()
 
+    private val _customExpenseCategories = MutableStateFlow(loadStringList("custom_expense_categories"))
+    val customExpenseCategories: StateFlow<List<String>> = _customExpenseCategories.asStateFlow()
+
     private val _todayCashDrawer = MutableStateFlow(loadTodayCashDrawer())
     val todayCashDrawer: StateFlow<CashDrawerDayRecord> = _todayCashDrawer.asStateFlow()
+
+    private val _deletedTransactions = MutableStateFlow(loadDeletedTransactions())
+    val deletedTransactions: StateFlow<List<DeletedTransaction>> = _deletedTransactions.asStateFlow()
 
     private fun applyKasirDefaultsV2MigrationIfNeeded() {
         if (!prefs.getBoolean("kasir_defaults_v2_applied", false)) {
@@ -92,6 +100,20 @@ class PreferencesManager(context: Context) {
         val updated = _customUnits.value + trimmed
         saveStringList("custom_product_units", updated)
         _customUnits.value = updated
+        return trimmed
+    }
+
+    fun addCustomExpenseCategory(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return Categories.EXPENSE_CATEGORIES.first()
+        val existingBuiltIn = Categories.EXPENSE_CATEGORIES.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingBuiltIn != null) return existingBuiltIn
+        val existingCustom = _customExpenseCategories.value.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        if (existingCustom != null) return existingCustom
+
+        val updated = _customExpenseCategories.value + trimmed
+        saveStringList("custom_expense_categories", updated)
+        _customExpenseCategories.value = updated
         return trimmed
     }
 
@@ -290,6 +312,44 @@ class PreferencesManager(context: Context) {
             if (idx <= 0 || idx >= entry.lastIndex) null
             else entry.substring(0, idx) to entry.substring(idx + 1)
         }
+    }
+
+    private fun loadDeletedTransactions(): List<DeletedTransaction> {
+        return DeletedTransaction.fromJsonString(prefs.getString("deleted_transactions_json", null))
+    }
+
+    private fun saveDeletedTransactions(list: List<DeletedTransaction>) {
+        prefs.edit().putString("deleted_transactions_json", DeletedTransaction.toJsonString(list)).apply()
+        _deletedTransactions.value = list
+    }
+
+    fun archiveDeletedTransaction(
+        transaction: Transaction,
+        deletedAt: Long = System.currentTimeMillis()
+    ): List<DeletedTransaction> {
+        val (updated, evicted) = DeletedTransaction.recordDeletion(
+            existing = _deletedTransactions.value,
+            transaction = transaction,
+            deletedAt = deletedAt
+        )
+        saveDeletedTransactions(updated)
+        return evicted
+    }
+
+    fun removeDeletedTransaction(syncId: String): DeletedTransaction? {
+        val (updated, removed) = DeletedTransaction.removeBySyncId(_deletedTransactions.value, syncId)
+        if (removed != null) {
+            saveDeletedTransactions(updated)
+        }
+        return removed
+    }
+
+    fun clearDeletedTransactions(): List<DeletedTransaction> {
+        val previous = _deletedTransactions.value
+        if (previous.isNotEmpty()) {
+            saveDeletedTransactions(emptyList())
+        }
+        return previous
     }
 
     private fun loadAllCashDrawerRecordsMap(): LinkedHashMap<String, CashDrawerDayRecord> {
