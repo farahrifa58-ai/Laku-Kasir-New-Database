@@ -113,4 +113,71 @@ object HistoryDateFilter {
         val locale = if (lang == "en") Locale.ENGLISH else Locale("id", "ID")
         return SimpleDateFormat("dd MMM yyyy", locale).format(Date(startMs))
     }
+
+    fun formatLocalTimestampDayLabel(localMillis: Long, lang: String = "id"): String {
+        val locale = if (lang == "en") Locale.ENGLISH else Locale("id", "ID")
+        return SimpleDateFormat("dd MMM yyyy", locale).format(Date(localMillis))
+    }
+
+    /**
+     * Converts a local calendar timestamp to the UTC midnight millis expected by Material 3 DatePicker.
+     */
+    fun localDayToUtcDatePickerMillis(
+        localMillis: Long = System.currentTimeMillis(),
+        zone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val localCal = Calendar.getInstance(zone).apply { timeInMillis = localMillis }
+        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            set(
+                localCal.get(Calendar.YEAR),
+                localCal.get(Calendar.MONTH),
+                localCal.get(Calendar.DAY_OF_MONTH),
+                0,
+                0,
+                0
+            )
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /**
+     * Returns true if [utcDateMillis] is null (auto today) or represents the same local calendar day as [nowMillis].
+     */
+    fun isSameLocalDayAsNow(
+        utcDateMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        if (utcDateMillis == null) return true
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcDateMillis }
+        val nowCal = Calendar.getInstance(zone).apply { timeInMillis = nowMillis }
+        return utcCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+            utcCal.get(Calendar.MONTH) == nowCal.get(Calendar.MONTH) &&
+            utcCal.get(Calendar.DAY_OF_MONTH) == nowCal.get(Calendar.DAY_OF_MONTH)
+    }
+
+    /**
+     * Combines the chosen UTC calendar day from Material 3 DatePicker with the local time-of-day
+     * from [nowMillis]. If [utcDateMillis] is null or represents today, returns [nowMillis] unchanged.
+     */
+    fun combineUtcDateWithCurrentTime(
+        utcDateMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        if (utcDateMillis == null || isSameLocalDayAsNow(utcDateMillis, nowMillis, zone)) {
+            return nowMillis
+        }
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcDateMillis }
+        val nowCal = Calendar.getInstance(zone).apply { timeInMillis = nowMillis }
+        return Calendar.getInstance(zone).apply {
+            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, nowCal.get(Calendar.HOUR_OF_DAY))
+            set(Calendar.MINUTE, nowCal.get(Calendar.MINUTE))
+            set(Calendar.SECOND, nowCal.get(Calendar.SECOND))
+            set(Calendar.MILLISECOND, nowCal.get(Calendar.MILLISECOND))
+        }.timeInMillis
+    }
 }

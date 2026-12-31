@@ -36,8 +36,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Money
@@ -50,6 +53,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,10 +64,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,6 +104,7 @@ import com.example.ui.theme.EmeraldGreenDark
 import com.example.ui.theme.EmeraldGreenPrimary
 import com.example.ui.theme.StatusDebt
 import com.example.util.FormatUtils
+import com.example.util.HistoryDateFilter
 import com.example.util.ImageUtils
 import com.example.util.LakuStrings
 import java.io.File
@@ -117,11 +127,24 @@ fun CheckoutScreen(
     val selectedPaymentMethod by viewModel.selectedPaymentMethod.collectAsState()
     val cashReceivedText by viewModel.cashReceivedInput.collectAsState()
     val paymentProofUri by viewModel.paymentProofUri.collectAsState()
+    val customTxDateUtcMillis by viewModel.customTransactionDateUtcMillis.collectAsState()
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var showProofPreviewDialog by remember { mutableStateOf(false) }
+    var showTxDatePicker by remember { mutableStateOf(false) }
     var showManualPpnInput by remember(manualPpnAmountText) { mutableStateOf(manualPpnAmountText.isNotBlank()) }
+
+    val isBackdated = remember(customTxDateUtcMillis) {
+        !HistoryDateFilter.isSameLocalDayAsNow(customTxDateUtcMillis)
+    }
+    val txDateDisplayLabel = remember(customTxDateUtcMillis, lang) {
+        if (isBackdated && customTxDateUtcMillis != null) {
+            HistoryDateFilter.formatLocalDayLabel(customTxDateUtcMillis!!, lang)
+        } else {
+            "${LakuStrings.get("tx_date_today_prefix", lang)} • ${HistoryDateFilter.formatLocalTimestampDayLabel(System.currentTimeMillis(), lang)}"
+        }
+    }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -347,6 +370,107 @@ fun CheckoutScreen(
                         color = Color.White,
                         maxLines = 1
                     )
+                }
+            }
+
+            // Compact Transaction Date Selector (for entering missed past-day sales)
+            Surface(
+                onClick = { showTxDatePicker = true },
+                shape = RoundedCornerShape(12.dp),
+                color = if (isBackdated) {
+                    EmeraldGreenPrimary.copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isBackdated) {
+                        EmeraldGreenPrimary.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("checkout_tx_date_selector")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = if (isBackdated) 2.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = LakuStrings.get("tx_date_label", lang),
+                            tint = if (isBackdated) EmeraldGreenDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = LakuStrings.get("tx_date_label", lang),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isBackdated) EmeraldGreenDark else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isBackdated) {
+                                Text(
+                                    text = LakuStrings.get("tx_date_backdated_hint", lang),
+                                    fontSize = 10.sp,
+                                    color = EmeraldGreenDark.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isBackdated) EmeraldGreenPrimary else MaterialTheme.colorScheme.surface
+                        ) {
+                            Text(
+                                text = txDateDisplayLabel,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBackdated) Color.White else EmeraldGreenDark,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (isBackdated) {
+                            IconButton(
+                                onClick = { viewModel.customTransactionDateUtcMillis.value = null },
+                                modifier = Modifier.testTag("checkout_tx_date_reset")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = LakuStrings.get("tx_date_reset_today", lang),
+                                    tint = EmeraldGreenDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -922,6 +1046,80 @@ fun CheckoutScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showTxDatePicker) {
+        val todayUtcMidnight = remember { HistoryDateFilter.localDayToUtcDatePickerMillis() }
+        val maxSelectableUtcMillis = remember(todayUtcMidnight) { todayUtcMidnight + 86_399_999L }
+        val selectableDates = remember(maxSelectableUtcMillis) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    return utcTimeMillis <= maxSelectableUtcMillis
+                }
+            }
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = customTxDateUtcMillis ?: todayUtcMidnight,
+            selectableDates = selectableDates
+        )
+        DatePickerDialog(
+            onDismissRequest = { showTxDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedUtc = datePickerState.selectedDateMillis
+                        viewModel.customTransactionDateUtcMillis.value =
+                            if (pickedUtc == null || HistoryDateFilter.isSameLocalDayAsNow(pickedUtc)) {
+                                null
+                            } else {
+                                pickedUtc
+                            }
+                        showTxDatePicker = false
+                    },
+                    modifier = Modifier.testTag("checkout_tx_date_confirm")
+                ) {
+                    Text(
+                        text = LakuStrings.get("tx_date_pick_action", lang),
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldGreenDark
+                    )
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (isBackdated) {
+                        TextButton(
+                            onClick = {
+                                viewModel.customTransactionDateUtcMillis.value = null
+                                showTxDatePicker = false
+                            },
+                            modifier = Modifier.testTag("checkout_tx_date_dialog_today")
+                        ) {
+                            Text(
+                                text = LakuStrings.get("tx_date_today_prefix", lang),
+                                color = EmeraldGreenPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { showTxDatePicker = false },
+                        modifier = Modifier.testTag("checkout_tx_date_cancel")
+                    ) {
+                        Text(LakuStrings.get("cancel", lang))
+                    }
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                colors = DatePickerDefaults.colors(
+                    selectedDayContainerColor = EmeraldGreenPrimary,
+                    todayDateBorderColor = EmeraldGreenPrimary,
+                    todayContentColor = EmeraldGreenDark
+                )
+            )
         }
     }
 

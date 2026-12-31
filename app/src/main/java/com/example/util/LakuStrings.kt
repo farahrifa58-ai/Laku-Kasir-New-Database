@@ -753,6 +753,11 @@ object LakuStrings {
         "empty_trash_btn" -> "Kosongkan"
         "empty_trash_title" -> "Kosongkan Riwayat Terhapus?"
         "empty_trash_confirm" -> "Semua transaksi di Riwayat Terhapus akan dihapus permanen dan tidak bisa dikembalikan."
+        "tx_date_label" -> "Tanggal Transaksi"
+        "tx_date_today_prefix" -> "Hari Ini"
+        "tx_date_pick_action" -> "Pilih"
+        "tx_date_reset_today" -> "Kembali ke Hari Ini"
+        "tx_date_backdated_hint" -> "Dicatat ke tanggal yang dipilih"
 
         else -> key
     }
@@ -1404,6 +1409,11 @@ object LakuStrings {
         "empty_trash_btn" -> "Empty"
         "empty_trash_title" -> "Empty Deleted History?"
         "empty_trash_confirm" -> "All transactions in Deleted History will be permanently deleted and cannot be restored."
+        "tx_date_label" -> "Transaction Date"
+        "tx_date_today_prefix" -> "Today"
+        "tx_date_pick_action" -> "Select"
+        "tx_date_reset_today" -> "Reset to Today"
+        "tx_date_backdated_hint" -> "Saved under selected date"
 
         else -> key
     }

@@ -177,4 +177,39 @@ class HistoryDateAndSoundTest {
         val orderedProduct = CloudProduct(syncId = "p2", name = "Kopi", displayOrder = 2)
         assertEquals(2, orderedProduct.displayOrder)
     }
+
+    @Test
+    fun backdatedTransactionDatePreservesTimeAndMatchesSelectedDay() {
+        val jakartaZone = TimeZone.getTimeZone("Asia/Jakarta") // UTC+7
+        val nowCal = Calendar.getInstance(jakartaZone).apply {
+            set(2026, Calendar.DECEMBER, 30, 14, 25, 30)
+            set(Calendar.MILLISECOND, 123)
+        }
+        val nowMs = nowCal.timeInMillis
+
+        // Null date keeps exact current timestamp
+        assertEquals(nowMs, HistoryDateFilter.combineUtcDateWithCurrentTime(null, nowMs, jakartaZone))
+        assertTrue(HistoryDateFilter.isSameLocalDayAsNow(null, nowMs, jakartaZone))
+
+        // Today in UTC picker format keeps exact current timestamp
+        val todayUtc = HistoryDateFilter.localDayToUtcDatePickerMillis(nowMs, jakartaZone)
+        assertTrue(HistoryDateFilter.isSameLocalDayAsNow(todayUtc, nowMs, jakartaZone))
+        assertEquals(nowMs, HistoryDateFilter.combineUtcDateWithCurrentTime(todayUtc, nowMs, jakartaZone))
+
+        // Picking 28 Dec 2026 produces 28 Dec 2026 14:25:30.123 WIB
+        val missedUtc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            set(2026, Calendar.DECEMBER, 28, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertFalse(HistoryDateFilter.isSameLocalDayAsNow(missedUtc, nowMs, jakartaZone))
+
+        val combined = HistoryDateFilter.combineUtcDateWithCurrentTime(missedUtc, nowMs, jakartaZone)
+        val resultCal = Calendar.getInstance(jakartaZone).apply { timeInMillis = combined }
+        assertEquals(2026, resultCal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, resultCal.get(Calendar.MONTH))
+        assertEquals(28, resultCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(14, resultCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(25, resultCal.get(Calendar.MINUTE))
+        assertEquals(30, resultCal.get(Calendar.SECOND))
+    }
 }

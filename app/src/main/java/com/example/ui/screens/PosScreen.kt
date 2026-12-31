@@ -1189,7 +1189,7 @@ fun CartSheetContent(
             .imePadding()
             .navigationBarsPadding()
     ) {
-        // Header
+        // Header (single-line safe so "Kosongkan" never wraps)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1197,7 +1197,12 @@ fun CartSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            ) {
                 Icon(
                     imageVector = Icons.Default.ShoppingCart,
                     contentDescription = null,
@@ -1207,7 +1212,10 @@ fun CartSheetContent(
                 Text(
                     text = LakuStrings.get("cart", lang),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 17.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
@@ -1219,12 +1227,24 @@ fun CartSheetContent(
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = EmeraldGreenDark,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
-            TextButton(onClick = { viewModel.clearCart() }) {
-                Text(LakuStrings.get("clear_cart", lang), color = DangerRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(
+                onClick = { viewModel.clearCart() },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = LakuStrings.get("clear_cart", lang),
+                    color = DangerRed,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -1403,7 +1423,14 @@ fun CartSheetContent(
                                         viewModel.manualDiscount.value = ""
                                     }
                                 },
-                                label = { Text(LakuStrings.get("discount_mode_manual", lang), fontSize = 11.sp) },
+                                label = {
+                                    Text(
+                                        LakuStrings.get("discount_mode_manual", lang),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = EmeraldGreenPrimary,
                                     selectedLabelColor = Color.White
@@ -1418,7 +1445,14 @@ fun CartSheetContent(
                                         viewModel.manualDiscount.value = ""
                                     }
                                 },
-                                label = { Text(LakuStrings.get("discount_mode_percent", lang), fontSize = 11.sp) },
+                                label = {
+                                    Text(
+                                        LakuStrings.get("discount_mode_percent", lang),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = EmeraldGreenPrimary,
                                     selectedLabelColor = Color.White
@@ -1438,8 +1472,10 @@ fun CartSheetContent(
                             },
                             label = {
                                 Text(
-                                    if (discountMode == "percent") LakuStrings.get("discount_percent_label", lang)
-                                    else LakuStrings.get("discount_amount_label", lang)
+                                    text = if (discountMode == "percent") LakuStrings.get("discount_percent_label", lang)
+                                    else LakuStrings.get("discount_amount_label", lang),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             leadingIcon = { Icon(imageVector = Icons.Default.Percent, contentDescription = null, tint = EmeraldGreenPrimary) },
@@ -1460,7 +1496,13 @@ fun CartSheetContent(
                         OutlinedTextField(
                             value = customerName,
                             onValueChange = { viewModel.customerName.value = it },
-                            label = { Text(LakuStrings.get("customer_name_optional", lang)) },
+                            label = {
+                                Text(
+                                    text = LakuStrings.get("customer_name_optional", lang),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             leadingIcon = { Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = EmeraldGreenPrimary) },
                             placeholder = { Text(LakuStrings.get("customer_name_placeholder", lang)) },
                             modifier = Modifier.fillMaxWidth(),
@@ -1471,7 +1513,13 @@ fun CartSheetContent(
                         OutlinedTextField(
                             value = customerPhone,
                             onValueChange = { viewModel.customerPhone.value = it },
-                            label = { Text(LakuStrings.get("customer_phone_optional", lang)) },
+                            label = {
+                                Text(
+                                    text = LakuStrings.get("customer_phone_optional", lang),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             leadingIcon = { Icon(imageVector = Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp), tint = EmeraldGreenPrimary) },
                             placeholder = { Text(LakuStrings.get("whatsapp_no_placeholder", lang)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),

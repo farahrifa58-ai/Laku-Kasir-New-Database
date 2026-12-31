@@ -32,6 +32,7 @@ import com.example.data.remote.FirestoreSyncRepository
 import com.example.data.remote.SyncState
 import com.example.util.CashSoundNotifier
 import com.example.util.FormatUtils
+import com.example.util.HistoryDateFilter
 import com.example.util.ImageUtils
 import com.example.util.LicenseManager
 import com.example.util.TransactionAlertCoordinator
@@ -171,6 +172,7 @@ class LakuKasirViewModel(
     val selectedPaymentMethod = MutableStateFlow("Tunai")
     val cashReceivedInput = MutableStateFlow("")
     val paymentProofUri = MutableStateFlow<String?>(null)
+    val customTransactionDateUtcMillis = MutableStateFlow<Long?>(null)
 
     // Active product for edit
     val productToEdit = MutableStateFlow<Product?>(null)
@@ -1190,6 +1192,7 @@ class LakuKasirViewModel(
         cashReceivedInput.value = ""
         selectedPaymentMethod.value = "Tunai"
         paymentProofUri.value = null
+        customTransactionDateUtcMillis.value = null
     }
 
     // Calculations for Cart & Checkout
@@ -1256,8 +1259,12 @@ class LakuKasirViewModel(
         }
 
         val now = System.currentTimeMillis()
+        val txTimestamp = HistoryDateFilter.combineUtcDateWithCurrentTime(
+            utcDateMillis = customTransactionDateUtcMillis.value,
+            nowMillis = now
+        )
         val prefix = storeProfile.value.receiptPrefix.trim().ifBlank { "LK" }.uppercase()
-        val codePrefix = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date(now))
+        val codePrefix = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date(txTimestamp))
         val randomSuffix = (100..999).random()
         val code = "$prefix-$codePrefix-$randomSuffix"
 
@@ -1302,7 +1309,7 @@ class LakuKasirViewModel(
 
         val transaction = Transaction(
             transactionCode = code,
-            timestamp = now,
+            timestamp = txTimestamp,
             subtotal = cartSubtotal,
             discount = discountAmount,
             discountNote = discountNoteText,
